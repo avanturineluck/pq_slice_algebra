@@ -25,36 +25,24 @@ def rows(prefix: str) -> list[list[str]]:
 class ShrincsConcordanceTest(unittest.TestCase):
     def test_doc_exists_and_contains_all_29_frame_names(self) -> None:
         self.assertTrue(DOC.is_file())
-        lengths = {
-            "F_sl_wots": 102, "T_sl": 646, "H_sl_xmss": 118,
-            "F_sl_fors": 102, "H_sl_fors": 118, "T_k": 246,
-            "PRF_sl_wots": 102, "PRF_sl_fors": 102,
-            "F_sf_wots": 102, "T_sf_r0": 598, "H_sf_fxmss": 118,
-            "H_tweak_min": 104, "H_sl_anchor_r1": 104, "H_sl_seed": 86,
-            "PRF_sf_wots": 102, "H_grind": 116, "H_inner_cap": 150,
-            "H_rs_col_leaf": 102, "H_rs_col_node": 150,
-            "H_msg_sl_outer": 68, "H_msg_sf_outer": 73,
-            "PRF_msg_sl_ipad": 130, "PRF_msg_sf_ipad": 139,
-            "PRF_msg_sl_opad": 96, "PRF_msg_sf_opad": 96,
-            "H_bound_msg": 146, "H_0mpc_commit": 134,
-            "H_rs_fs_var": 384, "H_rs_fs_grind": 101,
-        }
+        live_frames = {f.name: f for f in psa.reference_call_frames()}
+        self.assertEqual(len(live_frames), 29)
         frames = [row for row in rows("| ") if len(row) == 10 and row[0] not in {"name", "---"}]
         self.assertEqual(len(frames), 29)
-        self.assertCountEqual([row[0] for row in frames], list(lengths))
+        self.assertCountEqual([row[0] for row in frames], list(live_frames))
         for name, first, second, kind, sub, length, variable, online, full, group in frames:
             with self.subTest(name=name):
+                frame = live_frames[name]
+                self.assertEqual((first, second), (frame.bytes_0_15, frame.bytes_16_31))
                 address = None
                 if kind != "-":
                     number, constant = kind.split()
                     address = int(number)
                     self.assertEqual(address, getattr(psa, constant))
-                self.assertIn(variable, ("True", "False"))
-                frame = psa.CallFrame(
-                    name, first, second, address, None if sub == "-" else int(sub),
-                    lengths[name], variable == "True",
-                )
+                self.assertEqual(address, frame.adrs_type)
+                self.assertEqual(None if sub == "-" else int(sub), frame.adrs_sub)
                 self.assertEqual(int(length), frame.total_len)
+                self.assertEqual(variable, str(frame.variable_len))
                 self.assertEqual(int(online), frame.online_compressions)
                 self.assertEqual(int(full), frame.uncached_blocks)
                 self.assertTrue(group)

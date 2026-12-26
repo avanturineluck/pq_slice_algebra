@@ -257,6 +257,45 @@ def online_blocks(L: Union[int, sp.Expr]) -> sp.Expr:
     return sp.ceiling((sp.sympify(L) - 55) / 64)
 
 
+def reference_call_frames(adrs: int = 22, adrs_10: int = 10) -> tuple[CallFrame, ...]:
+    """
+    The 29 SHA-256 call frames of the reference, with lengths derived from their field sizes:
+      adrs is the full address width and adrs_10 the truncated prefix ADRS[:10] used by ℋ_grind.
+    """
+    mid = 16 + 48   # pk_seed ‖ zeros(48) = 64 B
+    return (
+        CallFrame("F_sl_wots", "pk_seed", "zeros16", SL_WOTS_TW_HASH, None, mid + adrs + 16),
+        CallFrame("T_sl", "pk_seed", "zeros16", SL_WOTS_TW_PK, None, mid + adrs + 35 * 16),
+        CallFrame("H_sl_xmss", "pk_seed", "zeros16", SL_XMSS_TREE, None, mid + adrs + 32),
+        CallFrame("F_sl_fors", "pk_seed", "zeros16", SL_FORS_TREE, None, mid + adrs + 16),
+        CallFrame("H_sl_fors", "pk_seed", "zeros16", SL_FORS_TREE, None, mid + adrs + 32),
+        CallFrame("T_k", "pk_seed", "zeros16", SL_FORS_ROOTS, None, mid + adrs + 10 * 16),
+        CallFrame("PRF_sl_wots", "pk_seed", "zeros16", SL_WOTS_TW_PRF, None, mid + adrs + 16),
+        CallFrame("PRF_sl_fors", "pk_seed", "zeros16", SL_FORS_PRF, None, mid + adrs + 16),
+        CallFrame("F_sf_wots", "pk_seed", "zeros16", SF_WOTS_C_HASH, None, mid + adrs + 16),
+        CallFrame("T_sf_r0", "pk_seed", "zeros16", SF_WOTS_C_PK, None, mid + adrs + 32 * 16),
+        CallFrame("H_sf_fxmss", "pk_seed", "zeros16", SF_FXMSS_TREE, None, mid + adrs + 32),
+        CallFrame("H_tweak_min", "pk_seed", "zeros16", SF_CONTRACT_TWEAK, ANCHOR_SUB_COMMIT, mid + adrs + 16 + 2, variable_len=True),
+        CallFrame("H_sl_anchor_r1", "pk_seed", "zeros16", SF_SL_ANCHOR, ANCHOR_SUB_COMMIT, mid + adrs + 16 + 2),
+        CallFrame("H_sl_seed", "pk_seed", "zeros16", SF_SL_ANCHOR, ANCHOR_SUB_SEED, mid + adrs),
+        CallFrame("PRF_sf_wots", "pk_seed", "zeros16", SF_WOTS_C_PRF, None, mid + adrs + 16),
+        CallFrame("H_grind", "pk_seed", "zeros16", SF_WOTS_C_GRIND, None, mid + adrs_10 + 32 + 8 + 2),
+        CallFrame("H_inner_cap", "pk_seed", "zeros16", SF_INNER_CAP_TREE, None, mid + adrs + 64),
+        CallFrame("H_rs_col_leaf", "pk_seed", "zeros16", SF_RS_COL_TREE, COL_SUB_LEAF, mid + adrs + 16, variable_len=True),
+        CallFrame("H_rs_col_node", "pk_seed", "zeros16", SF_RS_COL_TREE, COL_SUB_NODE, mid + adrs + 64),
+        CallFrame("H_msg_sl_outer", "R", "pk_seed", None, None, 16 + 16 + 32 + 4),
+        CallFrame("H_msg_sf_outer", "R", "pk_seed", None, None, 16 + 16 + 32 + 9),
+        CallFrame("PRF_msg_sl_ipad", "sk_prf^36", "ipad_00", None, None, 64 + 16 + 2 + 16 + 32, variable_len=True),
+        CallFrame("PRF_msg_sf_ipad", "sk_prf^36", "ipad_FF", None, None, 64 + 16 + 9 + 2 + 16 + 32, variable_len=True),
+        CallFrame("PRF_msg_sl_opad", "sk_prf^5c", "opad_00", None, None, 64 + 32),
+        CallFrame("PRF_msg_sf_opad", "sk_prf^5c", "opad_FF", None, None, 64 + 32),
+        CallFrame("H_bound_msg", "tag_bnd_0_15", "tag_bnd_16_31", None, None, 64 + 16 + 16 + 16 + 2 + 32, variable_len=True),
+        CallFrame("H_0mpc_commit", "tag_cmt_0_15", "tag_cmt_16_31", None, None, 64 + 16 + 4 + 16 + 2 + 32, variable_len=True),
+        CallFrame("H_rs_fs_var", "tag_fs_0_15", "tag_fs_16_31", None, FS_SUB_VAR, 64 + 32 + 1 + 255 + 32, variable_len=True),
+        CallFrame("H_rs_fs_grind", "tag_fs_0_15", "tag_fs_16_31", None, FS_SUB_GRIND, 64 + 1 + 32 + 4),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Symbolic DAG / Coset / Ring Operators (BoxPlus, CosetPair, NegacyclicConv)
 # ---------------------------------------------------------------------------
@@ -1305,6 +1344,7 @@ def verify_transparent_slice(
     left_pol = (D_max - 1, 0)
     crown_fast_path = (
         left_pol in l1.frontier_coords
+        and not l1.recon[left_pol].is_empty
         and tuple(v_frontier) == tuple(cast(int, x) for x in l1.recon[left_pol].wire_commit)
     )
     return SliceVerifyResult(
@@ -2076,6 +2116,7 @@ class CosetGeometry:
         assert self.max_coset_n >= 1 and (self.max_coset_n & (self.max_coset_n - 1)) == 0
         assert self.n_cols % self.max_coset_n == 0
         assert pow(self.omega, self.n_cols, p) == 1 and pow(self.omega, self.n_cols // 2, p) == p - 1
+        assert self.c_shift % p != 0, "c_shift must be invertible in F_p"
         assert pow(self.c_shift, self.n_cols, p) != 1, "c_shift·Ω must be disjoint from Ω"
         assert 1 <= self.queries_t < self.mask_deg
         assert self.max_coset_n + self.d_max < self.n_cols, "Virtual-quotient non-aliasing law violated"
@@ -3762,11 +3803,18 @@ def verify_native_coset(
     *,
     sheaf: Optional[SheafSliceMonoid] = None,
     expected_sheaf_roots: Optional[Mapping[tuple[int, int], sp.Expr]] = None,
+    expected_cap_bindings: Optional[Mapping[str, tuple[tuple[int, int], int]]] = None,
     salt: str = "v15_coset",
     bool_vars: AbstractSet[sp.Basic] = frozenset(),
     allow_custom_cols: bool = False,
 ) -> bool:
-    """Verify 1-tree, 0-shift-tree NativeCosetProofWire using virtual sumcheck & quadratic quotients."""
+    """
+    Verify 1-tree, 0-shift-tree NativeCosetProofWire using virtual sumcheck & quadratic quotients:
+      • sheaf and expected_sheaf_roots are supplied together or not at all. Without them,
+        proof.cap_openings is not examined.
+      • expected_cap_bindings maps a committed id to (coord, cap_id) and requires its expected
+        root to equal the capability root opened there. Ids left out of the mapping stay unbound.
+    """
     geom = spec.geom
     tower = geom.tower
     p = tower.prime
@@ -3775,12 +3823,23 @@ def verify_native_coset(
     d_sys = spec.sys_d_max
     r_wit = len(spec.witness_specs)
 
+    if (sheaf is None) != (expected_sheaf_roots is None):
+        return False
     if sheaf is not None and expected_sheaf_roots is not None:
         if set(proof.cap_openings.keys()) != set(expected_sheaf_roots.keys()):
             return False
         for coord, exp_root in expected_sheaf_roots.items():
             op = proof.cap_openings[coord]
             if op.code_root != exp_root or not sheaf.verify_sheaf_opening(op):
+                return False
+    if expected_cap_bindings is not None:
+        if sheaf is None or expected_sheaf_roots is None:
+            return False
+        for cid, (coord, cap_id) in expected_cap_bindings.items():
+            if cid not in spec.committed_ids or coord not in proof.cap_openings:
+                return False
+            opened_roots = proof.cap_openings[coord].opened_cap_roots
+            if cap_id not in opened_roots or expected_roots.get(cid) != opened_roots[cap_id]:
                 return False
 
     if set(proof.node_mps.keys()) != set(spec.committed_ids):
@@ -3950,7 +4009,13 @@ def cca_guarded_mlwe_partial_decapsulate(
     *,
     salt: str = "v15_coset",
 ) -> Optional[PartialDecShare]:
-    """Mandatory CCA gate: verify 1-tree NativeCosetProofWire BEFORE releasing smudged d_m."""
+    """
+    Mandatory CCA gate: verify 1-tree NativeCosetProofWire BEFORE releasing smudged d_m:
+      every ModuleLweEncapOp of spec must hold the ct being decrypted, and at least one must exist.
+    """
+    encap_ops = [op for op in spec.linear_ops if isinstance(op, ModuleLweEncapOp)]
+    if not encap_ops or any(op.ct != ct for op in encap_ops):
+        return None
     if not verify_native_coset(spec, pk_seed, ctx_bound, expected_roots, proof, salt=salt):
         return None
     return smudged_mlwe_partial_decrypt(mlwe_prof, party_id, ct.p_B, s_A_share, e_dec_share)
@@ -4660,37 +4725,7 @@ def act_1_primitives_framing_and_bridge() -> dict[str, Any]:
     adrs = 22       # 1 (height/layer) + 8 (index/tree) + 1 (type) + 12 (payload)
     adrs_10 = 10    # truncated prefix ADRS[:10] for ℋ_grind
 
-    frames = [
-        CallFrame("F_sl_wots", "pk_seed", "zeros16", SL_WOTS_TW_HASH, None, mid + adrs + 16),
-        CallFrame("T_sl", "pk_seed", "zeros16", SL_WOTS_TW_PK, None, mid + adrs + 35 * 16),
-        CallFrame("H_sl_xmss", "pk_seed", "zeros16", SL_XMSS_TREE, None, mid + adrs + 32),
-        CallFrame("F_sl_fors", "pk_seed", "zeros16", SL_FORS_TREE, None, mid + adrs + 16),
-        CallFrame("H_sl_fors", "pk_seed", "zeros16", SL_FORS_TREE, None, mid + adrs + 32),
-        CallFrame("T_k", "pk_seed", "zeros16", SL_FORS_ROOTS, None, mid + adrs + 10 * 16),
-        CallFrame("PRF_sl_wots", "pk_seed", "zeros16", SL_WOTS_TW_PRF, None, mid + adrs + 16),
-        CallFrame("PRF_sl_fors", "pk_seed", "zeros16", SL_FORS_PRF, None, mid + adrs + 16),
-        CallFrame("F_sf_wots", "pk_seed", "zeros16", SF_WOTS_C_HASH, None, mid + adrs + 16),
-        CallFrame("T_sf_r0", "pk_seed", "zeros16", SF_WOTS_C_PK, None, mid + adrs + 32 * 16),
-        CallFrame("H_sf_fxmss", "pk_seed", "zeros16", SF_FXMSS_TREE, None, mid + adrs + 32),
-        CallFrame("H_tweak_min", "pk_seed", "zeros16", SF_CONTRACT_TWEAK, ANCHOR_SUB_COMMIT, mid + adrs + 16 + 2, variable_len=True),
-        CallFrame("H_sl_anchor_r1", "pk_seed", "zeros16", SF_SL_ANCHOR, ANCHOR_SUB_COMMIT, mid + adrs + 16 + 2),
-        CallFrame("H_sl_seed", "pk_seed", "zeros16", SF_SL_ANCHOR, ANCHOR_SUB_SEED, mid + adrs),
-        CallFrame("PRF_sf_wots", "pk_seed", "zeros16", SF_WOTS_C_PRF, None, mid + adrs + 16),
-        CallFrame("H_grind", "pk_seed", "zeros16", SF_WOTS_C_GRIND, None, mid + adrs_10 + 32 + 8 + 2),
-        CallFrame("H_inner_cap", "pk_seed", "zeros16", SF_INNER_CAP_TREE, None, mid + adrs + 64),
-        CallFrame("H_rs_col_leaf", "pk_seed", "zeros16", SF_RS_COL_TREE, COL_SUB_LEAF, mid + adrs + 16, variable_len=True),
-        CallFrame("H_rs_col_node", "pk_seed", "zeros16", SF_RS_COL_TREE, COL_SUB_NODE, mid + adrs + 64),
-        CallFrame("H_msg_sl_outer", "R", "pk_seed", None, None, 16 + 16 + 32 + 4),
-        CallFrame("H_msg_sf_outer", "R", "pk_seed", None, None, 16 + 16 + 32 + 9),
-        CallFrame("PRF_msg_sl_ipad", "sk_prf^36", "ipad_00", None, None, 64 + 16 + 2 + 16 + 32, variable_len=True),
-        CallFrame("PRF_msg_sf_ipad", "sk_prf^36", "ipad_FF", None, None, 64 + 16 + 9 + 2 + 16 + 32, variable_len=True),
-        CallFrame("PRF_msg_sl_opad", "sk_prf^5c", "opad_00", None, None, 64 + 32),
-        CallFrame("PRF_msg_sf_opad", "sk_prf^5c", "opad_FF", None, None, 64 + 32),
-        CallFrame("H_bound_msg", "tag_bnd_0_15", "tag_bnd_16_31", None, None, 64 + 16 + 16 + 16 + 2 + 32, variable_len=True),
-        CallFrame("H_0mpc_commit", "tag_cmt_0_15", "tag_cmt_16_31", None, None, 64 + 16 + 4 + 16 + 2 + 32, variable_len=True),
-        CallFrame("H_rs_fs_var", "tag_fs_0_15", "tag_fs_16_31", None, FS_SUB_VAR, 64 + 32 + 1 + 255 + 32, variable_len=True),
-        CallFrame("H_rs_fs_grind", "tag_fs_0_15", "tag_fs_16_31", None, FS_SUB_GRIND, 64 + 1 + 32 + 4),
-    ]
+    frames = list(reference_call_frames(adrs, adrs_10))
     domain_keys = [f.domain_key for f in frames]
     var_keys = [f.length_invariant_key for f in frames if f.variable_len]
     fixed_keys = [f.length_invariant_key for f in frames if not f.variable_len]

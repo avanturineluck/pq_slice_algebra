@@ -16,7 +16,7 @@ Three ideas give the program its coherence. The first is a physical observation 
 
 The purpose of the executable reference is to make these ideas precise enough to reproduce, challenge, formalize and reuse. Its most durable contributions should be small mathematical statements with explicit hypotheses, encodings whose costs can be independently calculated, and examples that reveal precisely where one model ends and another begins.
 
-This is a living document, revised together with the repository it describes. Line numbers, counts and measured figures refer to revision `5eac1583` of [avanturineluck/pq_slice_algebra](https://github.com/avanturineluck/pq_slice_algebra).
+This is a living document, revised together with the repository it describes, [avanturineluck/pq_slice_algebra](https://github.com/avanturineluck/pq_slice_algebra). Line numbers and line counts describe `pq_slice_algebra.py` in the same commit as this text. Measured figures name the revision at which they were taken.
 
 ## 1. The problem of composition
 
@@ -523,9 +523,9 @@ A zero-weight tweak can contribute to the public root while an authorization use
 
 The crown example is especially instructive. It compares the aggregate frontier value with the value of a designated policy subtree. Under nonnegative transparent arithmetic, equality means that the remaining frontier contributes zero in the compared channels.
 
-That conclusion depends on the interpretation of zero, the admissibility of the channels and the status of the designated subtree. The transparent and plaintext-codeword paths express the presence condition differently. A common application specification should settle the intended predicate and then establish agreement of its implementations.
+That conclusion depends on the interpretation of zero, the admissibility of the channels and the status of the designated subtree. The transparent and plaintext-codeword paths both require the designated subtree to be occupied, and each writes the condition in its own form. A common application specification should settle the intended predicate and then establish agreement of its implementations.
 
-The difference is visible in the source at revision `5eac1583`. In `verify_transparent_slice`, `crown_fast_path` (lines 1305–1309) tests membership of `left_pol` in `l1.frontier_coords` and compares the wire value. A structural frontier coordinate can denote an omitted empty node, so a policy that requires an occupied subtree also needs `not l1.recon[left_pol].is_empty`. The Layer-1 result already combines both conditions in `left_policy_in_frontier` (line 1259), which the plaintext-codeword verifier uses.
+In `verify_transparent_slice`, `crown_fast_path` (lines 1345–1349) combines three conditions. The coordinate `left_pol` lies on the structural frontier, `not l1.recon[left_pol].is_empty` holds, and the aggregate frontier value equals the wire value of the policy subtree. The second condition matters because a structural frontier coordinate can denote an omitted empty node, whose zero value would match a frontier that contributes nothing. The Layer-1 result combines the first two conditions in `left_policy_in_frontier` (line 1298), which the plaintext-codeword verifier uses. An occupied policy subtree of weight zero still qualifies, so presence and value remain separate questions.
 
 Watch-only derivation likewise concerns a particular allocation of information. The absence of a signing key from a derivation function is a useful structural property. The confidentiality of its other inputs, the linkability of its outputs and the authority represented by an invoice require independent definitions.
 
@@ -591,19 +591,23 @@ A successful outer result establishes the consistency of the represented authent
 
 Every verification interface should identify where its expected values originate.
 
-`verify_column_multiproof` (lines 2251–2293 at revision `5eac1583`) reconstructs a digest and compares it with `mp.code_root`, which is the prover's own claim. Its optional argument `expected_root` also binds the opening to a commitment that the caller has authenticated separately. A caller that omits the argument must compare `mp.code_root` itself, as the native verifier does when it checks committed column roots against a mapping of expected roots.
+`verify_column_multiproof` (lines 2292–2334) reconstructs a digest and compares it with `mp.code_root`, which is the prover's own claim. Its optional argument `expected_root` also binds the opening to a commitment that the caller has authenticated separately. A caller that omits the argument must compare `mp.code_root` itself, as the native verifier does when it checks committed column roots against a mapping of expected roots.
 
 The distinction generalizes. A complete application statement can involve a public key, an authenticated outer coordinate, a capability index, a field geometry, an expected code root, a relation and its public inputs.
 
 The architecture should make the path connecting these values inspectable. A useful specification would state how a verified outer opening determines a capability commitment and how that commitment determines the expected root for the arithmetic statement.
 
-The current interfaces illustrate several ways to construct these relationships. The plaintext policy verifier receives a Layer-1 result and uses its reconstructed commitments. The native proof verifier receives an expected-root mapping and optionally receives sheaf verification inputs. These are related interfaces with different preconditions.
+The current interfaces illustrate several ways to construct these relationships. The plaintext policy verifier receives a Layer-1 result and uses its reconstructed commitments. The native proof verifier receives an expected-root mapping and optionally receives sheaf verification inputs and capability bindings. These are related interfaces with different preconditions.
 
 An application can make their composition clearer by deriving the relevant public statement from authenticated inputs and passing it through the verification layers as one coherent value.
 
 This is an engineering responsibility even when each individual component has a strong formal correctness theorem.
 
-`verify_native_coset` gives a concrete example at revision `5eac1583`. It checks capability openings against `expected_sheaf_roots` (lines 3778–3784) and column proofs against `expected_roots` (lines 3805–3810), and it treats the two mappings as independent inputs. For a committed column linked to an opened capability, the application must establish `expected_roots[cid] == op.opened_cap_roots[cap_id]`. A statement-binding test for such an application keeps the capability opening fixed, supplies a valid column root that belongs to another statement, and expects the composed decision to refuse.
+`verify_native_coset` shows how much of this a verifier can check for its caller. The arguments `sheaf` and `expected_sheaf_roots` belong together, and supplying only one of them makes the function return `False` (lines 3826–3827). When both are present, every capability opening in the proof is checked against its expected sheaf root (lines 3828–3834). Column proofs are checked separately against `expected_roots` (lines 3864–3869).
+
+The optional mapping `expected_cap_bindings` connects the two checks (lines 3835–3843). It assigns a committed identifier `cid` a coordinate and a capability index `cap_id`, and the function refuses unless `expected_roots[cid]` equals the root opened for that capability at that coordinate. Bindings supplied without the sheaf inputs are refused as well. A focused test keeps the capability opening fixed and supplies a valid proof about another codeword. The composed decision accepts that pair without the binding and refuses it with the binding.
+
+Two limits remain with the caller. A committed identifier left out of the mapping stays unbound. When neither sheaf argument is passed, `verify_native_coset` ignores any `proof.cap_openings`, so an accepted proof then says nothing about the capability openings it carries.
 
 ### 6.3 Three cryptographic models
 
@@ -671,7 +675,7 @@ These properties provide a useful basis for expressing relations between capabil
 
 The admissibility conditions deserve explicit treatment. A multiplicative coset requires a nonzero shift. A slot map requires distinct points and a declared ordering. Arithmetic requiring division needs the relevant denominators to be invertible. A size parameter alone does not express these conditions.
 
-The disjointness check in `CosetGeometry` (line 2079 at revision `5eac1583`) accepts `c_shift % p == 0`, because \(0^N\neq1\) for positive \(N\). Multiplication by zero collapses the entire domain to one point. A caller that supplies its own geometry should therefore check \(c\neq0\) in the field before using the coset cardinality argument. The geometries defined in the source all use nonzero shifts.
+`CosetGeometry.__post_init__` checks the first of these conditions directly. It requires `c_shift % p != 0` (line 2119) beside the test that the shifted domain is disjoint from the evaluation domain (line 2120). The disjointness test alone would accept a zero shift, because \(0^N\neq1\) for positive \(N\), while multiplication by zero collapses the entire domain to one point. With a nonzero shift, the coset cardinality argument applies to a geometry supplied by a caller as well as to those defined in the source. Both checks are `assert` statements, so they apply only when the interpreter runs without optimization.
 
 ### 7.3 The constant-term identity
 
@@ -687,7 +691,7 @@ n c^k & n\mid k,\\
 
 The shift factor matters when the exponent is a positive multiple of \(n\).
 
-The explanatory sketch of Act IX states the identity with this factor (line 5848 at revision `5eac1583`), and a focused test checks it on a shifted coset of four points. The constant-term argument also has a particularly clean formulation in which the factor does not appear.
+The explanatory sketch of Act IX states the identity with this factor (line 5883), and a focused test checks it on a shifted coset of four points. The constant-term argument also has a particularly clean formulation in which the factor does not appear.
 
 For a polynomial \(R(X)\) of degree strictly below \(n\),
 
@@ -798,7 +802,11 @@ Similarly, the decoding margin is a conditional calculation about bounded arithm
 
 The symbolic source uses a proof-verification condition before producing a partial decapsulation result. The intended relationship between the public statement being checked, the ciphertext being processed and the surrounding application should be explicit in any concrete specification.
 
-`cca_guarded_mlwe_partial_decapsulate` (lines 3939–3956 at revision `5eac1583`) shows why. It verifies the proof against `spec` and then passes the separate argument `ct.p_B` to `smudged_mlwe_partial_decrypt`. The function does not compare `ct` with the ciphertext held by the corresponding `ModuleLweEncapOp` of `spec`, so its caller must establish that equality. Act XII checks that the guard refuses when `spec` and `ct` both carry an altered ciphertext. A complementary statement-binding test for the composed application keeps a valid `spec` and proof, supplies a different ciphertext and expects refusal. It confirms that the decision covers the actual decryption input.
+`cca_guarded_mlwe_partial_decapsulate` (lines 3998–4021) states part of that relationship in code. It first collects every `ModuleLweEncapOp` of `spec` and returns `None` if there is none, or if any of them holds a ciphertext different from the argument `ct` (lines 4016–4018). It then verifies the proof against `spec`, and only after both checks does it pass `ct.p_B` to `smudged_mlwe_partial_decrypt`. The decision therefore covers the actual decryption input.
+
+Act XII checks that the guard refuses when `spec` and `ct` both carry an altered ciphertext. A focused test covers two complementary cases. In the first, a genuine `spec` and proof accompany a different ciphertext. In the second, the proof verifies but its `spec` contains no encapsulation relation. The guard returns `None` in both.
+
+The rest of the statement remains with the caller. The public matrix and public share enter through `spec`, and the committed roots enter through `expected_roots`. The guard calls `verify_native_coset` without sheaf arguments, so any `proof.cap_openings` are ignored here and a link to an opened capability needs its own check.
 
 The resulting architecture should make the distinction between an arithmetic demonstration and an encapsulation protocol visible at its public interface. Names referring to chosen-ciphertext security, standardized algorithms or security categories express substantial additional obligations. They require their own documented definitions and evidence.
 
@@ -827,9 +835,9 @@ A displayed SymPy equation constructed with `evaluate=False` is a presentation o
 
 The reference should make these distinctions easy to see in the narrative, in the names of examples and in generated summaries.
 
-At revision `5eac1583`, the 7,617-line `pq_slice_algebra.py` verifies 80 executable laws when the optional reference bridge reports `standalone` or `absent`. The count is 82 when the bridge reports `exercised`, because the live comparison adds two laws. The same run audits 846 names for glyph discipline, 36 fixed-arity primitives and 2 production soundness floors. The baseline environment is Python 3.15.2 with `sympy==1.14.0` and `mypy==2.5.0`, and execution with `-W error` produced zero warnings.
+The 7,652-line `pq_slice_algebra.py` verifies 80 executable laws when the optional reference bridge reports `standalone` or `absent`. The count is 82 when the bridge reports `exercised`, because the live comparison adds two laws. A measured run at revision `5eac1583` also audited 846 names for glyph discipline, 36 fixed-arity primitives and 2 production soundness floors. Its environment was Python 3.15.2 with `sympy==1.14.0` and `mypy==2.5.0`, and execution with `-W error` produced zero warnings.
 
-Three other bodies of evidence stand beside the executable. The Lean 4 (`v4.33.1`) library contains 26 public theorems. The three concordance documents, `docs/*-concordance.md`, relate the model to external contracts at pinned revisions. The focused tests in `tests/` recompute derived entries of those documents and exercise behavior that an ordinary run of the reference does not reach. Each of these supports its own kind of claim, and Section 10.3 describes how they divide the work.
+Three other bodies of evidence stand beside the executable. The Lean 4 (`v4.33.1`) library contains 36 public theorems. The three concordance documents, `docs/*-concordance.md`, relate the model to external contracts at pinned revisions. The focused tests in `tests/` recompute derived entries of those documents and exercise behavior that an ordinary run of the reference does not reach. Each of these supports its own kind of claim, and Section 10.3 describes how they divide the work.
 
 ### 9.2 Symbolic exposure analysis
 
@@ -990,7 +998,7 @@ The layers above describe concepts. The repository assigns them to a small numbe
 |Part|Responsibility|
 |---|---|
 |`pq_slice_algebra.py`|The definitions, the continuous exposition and the executable laws, in one importable file|
-|`lean/`|Theorems about slice geometry, reconstruction, block counts and channel sums, quantified over all inputs that meet their hypotheses|
+|`lean/`|Theorems about slice geometry and reconstruction (`Slice.lean`), block counts and channel sums (`FiberFraming.lean`), and signed limbs and centered lifts (`IntegerEncoding.lean`), quantified over all inputs that meet their hypotheses|
 |`docs/*-concordance.md`|Comparisons with BIP-363 material and with external benchmark contracts at pinned revisions|
 |`tests/`|Recomputed entries of the concordance tables, and behavior that a normal run does not reach|
 |`scripts/gate.py`|One command that runs the batteries in sequence and records what was measured beside each result|
@@ -1023,9 +1031,9 @@ This distinction also clarifies the role of `assert`. Assertions are useful for 
 
 ## 11. Candidate invariants for design review
 
-The following properties are proposals. None has the status of an adopted repository requirement. Each is stated with a scope and a reason so that its consequences can be evaluated before implementation depends on it. The [contributing guide](https://github.com/avanturineluck/pq_slice_algebra/blob/main/CONTRIBUTING.md) lists the same six labels as open for discussion.
+The following properties are proposals. None has the status of an adopted repository requirement. Each is stated with a scope and a reason so that its consequences can be evaluated before implementation depends on it. The [contributing guide](https://github.com/avanturineluck/pq_slice_algebra/blob/main/CONTRIBUTING.md) lists the same six proposals as open for discussion. A theorem or an executable check that supports one of them does not ratify it.
 
-### Proposal `inv:slice:canonical-cut` — One structural cut for an ordered selection
+### One structural cut for an ordered selection
 
 **Proposed property.** Let \(\mathcal T_{\mathcal A}\) be sibling-closed, full binary down to its terminal partition, and let \(\mathcal S\) be a nonempty set of its terminals. No tree node lies strictly below a selected terminal. The set determines one ancestor spine and one structural sibling frontier, independently of enumeration. A canonical wire sequence lists the selected intervals from left to right and rejects duplicates and departures from that order. The spine, frontier and hidden interior partition the declared tree, and the frontier cardinality satisfies \(f=p-2s+1\).
 
@@ -1033,7 +1041,7 @@ The following properties are proposals. None has the status of an adopted reposi
 
 **Scope and cost.** The definition requires a precise tree universe, terminal convention, coordinate bounds and treatment of empty positions. Empty selections need a separately specified interpretation where supported.
 
-### Proposal `inv:slice:reconstruction-agreement` — A valid opening reconstructs its source
+### A valid opening reconstructs its source
 
 **Proposed property.** Given a well-formed tree constructed under a deterministic ordered merge, the authentic values at a selected cut and the declared interpretation of omitted empty positions reconstruct the source values at every spine coordinate, including the root. Every merge must be admissible, including all non-overflow checks. For opaque fibers such as `CosetCodewordFiber` and `SheafSliceMonoid`, supply authentic internal parent commitments in `spine_hints` at exactly the active internal spine coordinates. The child commitments alone do not determine those parent representations.
 
@@ -1041,7 +1049,7 @@ The following properties are proposals. None has the status of an adopted reposi
 
 **Scope and cost.** The theorem concerns valid openings and admissible operations. The rejection behavior for malformed encodings and the security meaning of a matching root require additional statements.
 
-### Proposal `inv:slice:explicit-presence` — Occupancy survives representation
+### Occupancy survives representation
 
 **Proposed property.** An absent node is distinguishable from every active node, including an active zero-valued payload or an in-band zero digest. Only a pair of absent children permits the designated empty collapse. Conversely, every successful merge with at least one active child yields an active parent, including when its value is zero. Activity therefore propagates from an opened active terminal to the root.
 
@@ -1049,7 +1057,7 @@ The following properties are proposals. None has the status of an adopted reposi
 
 **Scope and cost.** Each concrete representation must define the encoding of absence, the validation of occupancy and the treatment of unused or reserved representations. Dense profiles may discharge the property through their construction.
 
-### Proposal `inv:fiber:semantic-merge` — Representation changes preserve the declared value law
+### Representation changes preserve the declared value law
 
 **Proposed property.** Each supported fiber specifies an admissible semantic domain, an interpretation of its carrier and a zero element. Every successful merge represents the declared combination of the child values. A representation claiming direct wire homomorphism additionally supplies the corresponding wire equality. The interpretation and wire projection preserve the distinguished points, \(\sigma(0_V)=0_{\mathrm{sem}}\) and \(\tau_v(0_V)=0_W\). The semantic operation is associative and has \(0_{\mathrm{sem}}\) as its two-sided identity, so regrouping a cut and inserting empty contributions preserve its ordered aggregate.
 
@@ -1057,7 +1065,7 @@ The following properties are proposals. None has the status of an adopted reposi
 
 **Scope and cost.** Every instance needs its own admissibility and equality definitions. An opaque projection needs an explicit statement of how its semantic relation is established when verification requires it.
 
-### Proposal `inv:framing:unambiguous-interpretation` — A concrete representation has one declared meaning
+### A concrete representation has one declared meaning
 
 **Proposed property.** For a specified protocol profile, accepted serialized objects have a unique interpretation under the declared widths, field ordering, domain identifiers, occupancy conventions and coordinate rules. The encoding of an admissible object decodes to that object. For every accepted byte string `b`, canonical encoding also requires `encode(decode(b)) = b`. Rejecting alternate encodings of the same object removes this source of representation malleability.
 
@@ -1065,7 +1073,7 @@ The following properties are proposals. None has the status of an adopted reposi
 
 **Scope and cost.** This proposal concerns concrete protocol representations. Symbolic expressions remain free to have multiple presentation forms. Existing external specifications retain authority over their own encodings.
 
-### Proposal `inv:verification:statement-binding` — Evidence is evaluated against its intended statement
+### Evidence is evaluated against its intended statement
 
 **Proposed property.** A composed verifier identifies the independently supplied public inputs and the authenticated derivation of each subordinate commitment, relation and application parameter used in its decision.
 
@@ -1085,26 +1093,39 @@ Likewise, a privacy guarantee, a signature security bound or a chosen-ciphertext
 
 ### 12.1 What the library proves
 
-The [Lean library](https://github.com/avanturineluck/pq_slice_algebra/blob/main/lean/README.md) states the coordinate geometry, the reconstruction agreement and the block arithmetic of this paper as 26 public theorems for Lean 4 (`v4.33.1`). It imports only `Init`. Its proofs contain no admissions and no custom axioms. Its statements are independent of SymPy, a particular random oracle, Bitcoin consensus rules and any selected proof system, so they can be useful to several implementations.
+The [Lean library](https://github.com/avanturineluck/pq_slice_algebra/blob/main/lean/README.md) states the coordinate geometry, the reconstruction agreement, the block arithmetic and the signed integer encoding of this paper as 36 public theorems for Lean 4 (`v4.33.1`). It imports only `Init`. Its proofs contain no admissions and no custom axioms. Its statements are independent of SymPy, a particular random oracle, Bitcoin consensus rules and any selected proof system, so they can be useful to several implementations.
 
-`Slice.lean` contains 14 of the theorems.
+`Slice.lean` contains 18 of the theorems.
 
 |Subject|Theorems|
 |---|---|
 |Width, bounds and parent intervals|`leafInterval_width`, `leafEnd_le_two_pow`, `parent_interval_partition`, `parentCoord_contains`|
 |Nesting and canonical order|`dyadic_intervals_disjoint_or_nested`, `strictlyOrdered_pairwise_disjoint`, `canonicalCut_nodup`|
+|Partition and frontier count|`cut_partition_trichotomy`, `frontier_antichain_disjoint`, `cut_frontier_count_identity`|
 |Ancestors and authentication paths|`ancestorCoord_reaches_root`, `fxmssClimb_authPath_eq_evalSubtree`, `fxmssClimb_reaches_root`|
-|Reconstruction from a boundary|`reconstructFromBoundary_eq_evalSubtree`, `reconstructFromBoundary_root_eq`, `evalSubtree_all_empty`, `columnMultiproof_binds_external_root`|
+|Reconstruction from a boundary|`reconstructFromBoundary_eq_evalSubtree`, `reconstructFromBoundary_root_eq`, `evalSubtree_all_empty`, `columnMultiproof_binds_external_root`, `reconstructFromBoundary_singletonAuth_eq_fxmssClimb`|
 
-`FiberFraming.lean` contains the other 12.
+`FiberFraming.lean` contains 14.
 
 |Subject|Theorems|
 |---|---|
 |SHA-256 block counts|`uncachedBlocks_single_block_iff`, `onlineBlocksCached_eq_pred_uncached`, `onlineBlocksCached_one_iff`, `tPlus_block9_slack_iff`, `tPlus_byte34_crosses_block10`, `channelSpec_fits_block9_slack`|
 |Presence and projection|`active_zero_ne_empty`, `mergeSparseNode_empty_empty`, `project_evalSubtree_hom`|
 |Channel conservation|`rangeSum_append`, `evalSubtree_weight_eq_rangeSum`, `reconstruct_conserves_channel_sum`|
+|Checked sums|`checkedAdd_assoc_of_sum_le`, `checkedEvalSubtree_eq_some_of_rangeSum_le`|
+
+`IntegerEncoding.lean` contains the remaining 4.
+
+|Subject|Theorems|
+|---|---|
+|Signed 64-bit limbs|`decodeSignedLimbs64_encodeSignedLimbs64`, `encodeSignedLimbs64_none_of_out_of_range`|
+|Centered lifts|`centerLiftMod_recovers_signed_range`, `centerLiftMod_neg_endpoint_fails_of_le`|
 
 The parent statements deserve care. A parent represents a larger interval. Its two children divide that interval exactly, and parent formation preserves containment of the original terminal interval.
+
+The cut statements concern a canonical, nonempty selection. A valid coordinate that is not strictly below a selected terminal belongs to exactly one of the spine, the frontier and the hidden interior. Distinct frontier coordinates cover disjoint intervals. The counting theorem lists the spine and the frontier without repetition and proves \(2s+f=p+1\), which is the identity \(f=p-2s+1\) of Section 4.3 written without subtraction.
+
+The checked sums refuse a result above a declared bound. Three weights whose sum stays within the bound give the same result under both groupings. The checked evaluation of a subtree returns its range sum exactly when that sum is within the bound.
 
 The coordinates and weights are mathematical natural numbers. A bounded machine coordinate needs separate arguments concerning shifts, index widths, address arithmetic and validation. The correspondence between the Lean definitions and the Python functions is documented and can be inspected. It has not itself been proved.
 
@@ -1116,7 +1137,9 @@ At each iteration, the parent index is the integer quotient of the child index b
 
 The theorem `fxmssClimb_authPath_eq_evalSubtree` proves that folding honest siblings onto a densely evaluated subtree yields the dense ancestor after any number of steps. `fxmssClimb_reaches_root` specializes the result to a full path. The library also proves the UXMSS(2) shapes of Act V as examples, with their heights translated down by 253.
 
-The generic reconstruction agrees with the same dense evaluation, so the two procedures meet at a common reference value. A theorem that joins them directly would say that, under a common dense merge interpretation and corresponding sibling data, the generic reconstruction of a singleton equals the dedicated authentication-path fold. That theorem has not yet been stated in the library. It should name the required correspondence between merge functions and avoid assuming equality between distinct symbolic hash constructors solely because both occupy a tree edge.
+The generic reconstruction agrees with the same dense evaluation, so the two procedures meet at a common reference value. The theorem `reconstructFromBoundary_singletonAuth_eq_fxmssClimb` joins them directly. For a valid starting coordinate and a list of \(D-h\) siblings, the generic reconstruction of the singleton boundary equals the dedicated authentication-path fold. The siblings need not come from an honest tree.
+
+Both sides of that equation use the same merge function. The theorem therefore does not equate distinct symbolic hash constructors that happen to occupy the same tree edge. Applying it to two implementations requires a separate argument that their merge functions agree.
 
 ### 12.3 Column multiproofs
 
@@ -1136,10 +1159,7 @@ The source helpers canonicalize abstract column inputs using `sorted(set(...))`.
 
 The library is a structural core. The following results are outside it.
 
-- **Frontier geometry.** The partition into spine, frontier and hidden interior, the antichain property and the counting identity \(f=p-2s+1\) have the proofs given in Section 4. Act III checks the partition and the identity for the 63 nonempty selections of one tree. None of the three is yet a Lean theorem.
-- **Singleton agreement.** The direct theorem linking the generic reconstruction of a singleton to the FXMSS fold is described in Section 12.2.
 - **Input handling.** Normalization of query sets and rejection of malformed selections, boundaries and frontiers need their own statements.
-- **Fixed-width overflow.** The conservation theorem adds natural numbers. Checked addition in a declared unsigned width is a further refinement.
 - **Opaque spine hints.** For opaque fibers the parent commitments are supplied as evidence. A refinement should relate those supplied values to the tree they claim to describe.
 - **Cryptographic security.** No theorem here is a reduction to a hash, signature, commitment or encapsulation assumption.
 - **Machine semantics.** Nothing here concerns RV64IM execution or any compiled program.
@@ -1301,7 +1321,11 @@ Its deterministic fixtures cover zero, one, negative one, both signed endpoints 
 
 The same document follows the limb carries of the Act IX reserve example. It gives the bounds under which each column equation modulo the prime 16,465,921 implies an equation of integers.
 
-These finite checks suggest two general theorems. A representation theorem would establish that encoding and decoding an integer within the supported signed range returns the original integer. A separate theorem would relate that integer to a residue under an explicitly chosen modulus. These statements have different domains and different meanings.
+The Lean module [IntegerEncoding.lean](https://github.com/avanturineluck/pq_slice_algebra/blob/main/lean/PqSliceAlgebra/IntegerEncoding.lean) proves the general statements behind these finite checks. For a positive number of limbs \(w\), every integer in the signed range of \(64w\) bits encodes into \(w\) limbs, each below \(2^{64}\), and decodes to itself. An integer outside that range has no encoding, and neither does any integer when \(w=0\).
+
+A separate pair of theorems relates a signed integer to its residue. Centered lifting recovers every signed \(b\)-bit value when \(p\) is odd and \(2^b<p\). When \(p\) is positive and \(p\leq2^b\), it fails at the negative endpoint \(-2^{b-1}\). At four bits, \(-8\) is lifted to \(-8\), 8 and 5 for the moduli 17, 16 and 13.
+
+The two pairs have different domains and different meanings. The first concerns a stored representation, and the second concerns an explicitly chosen modulus.
 
 This connection is confined to representation, buffer interpretation and functional correctness. It carries no claim concerning a lattice-solving method or benchmark performance.
 
@@ -1398,16 +1422,20 @@ The design needs an explicit choice of quantifiers for each claim. An average, a
 
 ### 16.5 Which algebraic examples deserve general theorems?
 
-Three structural results already have Lean proofs over natural numbers. They are canonical mixed-height interval disjointness, agreement between construction and sparse reconstruction, and conservation of channel values over a valid boundary.
+Several structural results already have Lean proofs.
 
-Several further examples have particularly favorable ratios of conceptual value to formalization effort.
-
+- Disjointness of canonical mixed-height intervals.
 - The partition of a tree by its cut and the frontier counting identity.
+- Agreement between construction and sparse reconstruction.
 - Agreement between singleton reconstruction and the authentication-path fold.
+- Conservation of channel values over a valid boundary, and checked sums under a declared bound.
+- Signed integer encoding and decoding under a declared width, and recovery by centered lifting.
+
+Three further examples have particularly favorable ratios of conceptual value to formalization effort.
+
 - Preservation of slot values under the addition of a vanishing-polynomial multiple.
 - Nested-coset inclusion and the reduced-remainder constant-term identity.
 - Agreement between a small explicit linear relation and its adjoint.
-- Signed integer encoding and decoding under a declared width.
 
 These results can be developed independently of complete signature, proof-system or encapsulation security reductions. Their hypotheses remain useful when those larger arguments are undertaken.
 
@@ -1432,7 +1460,7 @@ Verification concentrates on observations that protect the meaning of the work. 
 
 The gate needs Linux with cgroup v2. It records wall time, processor time, pressure and memory for each battery and for the whole run. Its exit code separates a failed battery from an incomplete measurement, and a figure the kernel does not expose is reported as unavailable. The Lean library is built separately with `lake build`.
 
-The checks cover five kinds of agreement.
+The checks cover six kinds of agreement.
 
 **Reference correspondence.** The bridge distinguishes a deliberately standalone execution, an absent module and a successful comparison. A module that is present and broken raises an error. Focused tests exercise each outcome.
 
@@ -1440,9 +1468,11 @@ The checks cover five kinds of agreement.
 
 **Column-opening agreement.** The tests open a small complete tree and compare the result with a separately supplied root. They confirm that queries are read as a set, that an opening of another tree fails against the expected root, and that an altered leaf or frontier hash is rejected.
 
-**Concordance agreement.** Each of the three concordance documents has a test module that reads its tables. The tests recompute block counts, frontier counts, proof components, integer encodings and limb vectors and compare them with the printed values. The frame lengths are the exception. The test holds its own list of them, so a changed frame in Act I has to be carried to the list and the document by hand.
+**Concordance agreement.** Each of the three concordance documents has a test module that reads its tables. The tests recompute block counts, frontier counts, proof components, integer encodings and limb vectors and compare them with the printed values. The framing test reads its 29 frames from `reference_call_frames`, the same descriptors that Act I audits. A frame that changes in the source therefore disagrees with the document until the document is updated.
 
-**Structural agreement.** The 26 public Lean theorems establish general propositions for which the finite examples provide intuition.
+**Statement binding.** `tests/test_statement_binding.py` places its refusals beside accepted cases. It covers a zero coset shift, an omitted policy subtree, a valid proof about another codeword, a ciphertext that differs from the one in the verified specification, and a specification without an encapsulation relation.
+
+**Structural agreement.** The 36 public Lean theorems establish general propositions for which the finite examples provide intuition.
 
 The laws also cover the distinction between absence and active zero, integer-width overflow, authentication-path orientation, changed context, changed arithmetic output and supplementary hint domains.
 
@@ -1454,7 +1484,7 @@ Measurements can establish actual implementation costs. External certificates ca
 
 The reference, its Lean library, its concordances and this paper are distributed under `MIT-0`. The license permits the material to move into specifications, implementations, documentation and formal developments with minimal administrative overhead.
 
-The paper is maintained as Markdown beside the code and published as a [living edition](https://avanturineluck.github.io/pq_slice_algebra/) compiled from that source. Its counts and line numbers name the revision they describe, so a reader can tell which state of the code they belong to. Someone who needs a fixed text can cite the repository revision.
+The paper is maintained as Markdown beside the code and published as a [living edition](https://avanturineluck.github.io/pq_slice_algebra/) compiled from that source. Its line numbers and line counts describe the source in the same commit, and its measured figures name their revision, so a reader can tell which state of the code they belong to. Someone who needs a fixed text can cite the repository revision.
 
 External benchmark code, third-party implementations and normative specifications retain their own ownership and licensing conditions. A correspondence can describe a construction independently while identifying the external definitions necessary to interpret it.
 
