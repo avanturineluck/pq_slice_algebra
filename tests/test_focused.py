@@ -275,6 +275,7 @@ class GateAccountingTest(unittest.TestCase):
         with mock.patch.object(gate.shutil, "which", return_value="other-mypy"):
             (battery,) = gate.default_batteries(["types"], str(python), None, self.root)
         self.assertEqual(battery.argv[0], str(mypy))
+        self.assertNotIn("--ignore-missing-imports", battery.argv)
         self.assertEqual(battery.argv[-4:], ["pq_slice_algebra.py", "tests", "scripts/gate.py", "scripts/build_pages.py"])
 
     def test_summary_line_includes_bridge_and_discontinuities(self) -> None:

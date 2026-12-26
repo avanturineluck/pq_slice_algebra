@@ -14,7 +14,7 @@ The file is organized as Act 0, a reusable library, followed by Acts I–XIII, w
 | SHRINCS and BIP-363 | Acts I, IV–VI | Byte-derived SHA-256 framing, WOTS+C and WOTS-TW chains, FXMSS tree shapes, and the composite scheme with its `2^40`-signature hypertree |
 | Authenticated sparse trees | Act 0 §0.2, Acts II–III | The `FiberMonoid` interface, sparse merges, `climb_slice` reconstruction, and the spine, frontier and hidden-node partition |
 | Coset-sumcheck and multiproofs | Act 0 §§0.3–0.4, Acts IX–X | Field towers, coset geometry, column trees and multiproofs, limb-carry range proofs, capability sheaves and R1CS gates |
-| Formal proofs | [Lean guide](lean/README.md) | Dyadic intervals, authentication paths, sparse reconstruction, SHA-256 framing, wire projection and channel sums |
+| Formal proofs | [Lean guide](lean/README.md) | 36 public Lean 4 theorems cover dyadic intervals, frontier partition and counting, authentication paths and singleton equivalence, sparse reconstruction, SHA-256 framing, wire projection, checked fixed-width channel sums, signed 64-bit limb encoding and centered modular lifting |
 
 Acts VII, VIII and XI–XIII apply the same algebra to quorum vaults, pay-to-contract, threshold Module-LWE and verifiable encryption. They are independent extensions and are not needed to follow the rows above.
 
@@ -41,7 +41,7 @@ The gate runs four batteries in sequence. Each can also be run directly.
 | `default` | `python3 -W error pq_slice_algebra.py` | Every law holds without warnings, with the live `shrincs.py` bridge when that module is importable |
 | `standalone` | `PYTHON_NO_SHRINCS_IMPORT=1 python3 -W error pq_slice_algebra.py` | Every law holds with the bridge switched off |
 | `focused` | `python3 -W error -m unittest discover -s tests -p "test_*.py" -v` | Bridge states, sparse reconstruction, column openings and gate accounting behave as documented |
-| `types` | `mypy --ignore-missing-imports pq_slice_algebra.py tests scripts/gate.py scripts/build_pages.py` | The reference, its tests, the gate and the Pages compiler type-check |
+| `types` | `mypy pq_slice_algebra.py tests scripts/gate.py scripts/build_pages.py` | The reference, its tests, the gate and the Pages compiler type-check |
 
 The gate needs Linux with cgroup v2. It writes one JSON object per line to standard output, one for each battery and one for the whole gate, with start samples, end samples and deltas for cgroup CPU, pressure and memory beside the wall time and the process CPU time. A readable line for each record goes to standard error and to `gate.log` in the log directory. The exit code is `0` when everything passed and was measured, `1` when a battery failed, and `2` for a usage, preflight or measurement failure. `python3 scripts/gate.py --help` lists the options.
 
@@ -68,7 +68,7 @@ A `shrincs.py` that exists but fails to import, or that lacks one of its own dep
 | Parameterized size | A total for the supplied model parameters | The length of a serialized proof |
 | Worst-case count | A ceiling for the stated tree shape and query count | Typical cost |
 | Measured run | Observed behavior in the recorded environment | Other environments |
-| Formal proof | Lean 4 (`v4.33.1`) checks slice geometry, authentication paths, boundary reconstruction, SHA-256 block counts, projection under compatible merges and channel conservation over natural numbers | Cryptographic security and RV64IM semantics remain unformalized |
+| Formal proof | Lean 4 (`v4.33.1`) checks 36 public theorems on slice geometry, frontier counts, singleton paths, sparse reconstruction, SHA-256 block counts, projection under compatible merges, checked fixed-width channel sums, signed 64-bit limb encoding and centered modular lifting | Cryptographic security and RV64IM semantics remain unformalized |
 
 `native_coset_wire_bytes` is a parameterized model. It receives the number of frontier hashes per multiproof as an argument, `avg_col_frontier_hashes`, and its totals are conditional on that value. The values `495` and `678` used in Acts X and XII are supplied model parameters; they are neither measurements nor derived averages. The exact worst case for a binary column tree of depth `D` and `t` distinct queries is `f_max(D, t) = Σ_{h=0..D} min(t, 2^(D-h)) - 2t + 1`.
 

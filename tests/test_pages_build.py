@@ -75,6 +75,39 @@ class PagesBuildTest(unittest.TestCase):
         self.assertIn("<code>[literal](http://example.org)</code>", page)
         self.assertIn(pages.CSP, page)
 
+    def test_fenced_comment(self) -> None:
+        md = "# Café\n\n```python\n# comment\n```\n\n## Details"
+        self.assertEqual(pages.headings(md), [("h1", "café", "Café"), ("h2", "details", "Details")])
+        page = pages.build(md, repo_root=None)
+        self.assertIn("<pre><code># comment</code></pre>", page)
+        self.assertIn('href="#café"', page)
+
+    def test_math_text_spacing(self) -> None:
+        for source, expected in ((r"\text{ for all }", "\u00a0for\u00a0all\u00a0"),
+                                 (r"\text{ bytes}", "\u00a0bytes"),
+                                 (r"\text{for }", "for\u00a0")):
+            with self.subTest(source=source):
+                self.assertIn(f"<mtext>{expected}</mtext>", pages.mathml(source))
+
+    def test_source_spans_and_optional_laws(self) -> None:
+        lines = ["# Act 0 — Start", "# Act 0 — More", "verify_law()",
+                 "def _run_optional_shrincs_bridge():", "    verify_law()",
+                 "def run():", "    verify_law()"]
+        lines.extend(f"# Act {act} — Title" for act, _, _ in pages.ACTS[1:])
+        (self.root / "pq_slice_algebra.py").write_text("\n".join(lines), encoding="utf-8")
+        metrics = pages.repo_metrics(self.root)
+        self.assertEqual(metrics.verified_laws, 2)
+        self.assertEqual(metrics.acts[0][1], "1–7")
+        self.assertEqual(metrics.acts[-1][1], "20–20")
+
+    def test_repo_metrics(self) -> None:
+        metrics = pages.repo_metrics(REPO_ROOT)
+        self.assertEqual([act for act, _, _ in metrics.acts],
+                         "0 I II III IV V VI VII VIII IX X XI XII XIII".split())
+        self.assertGreater(metrics.verified_laws, 0)
+        self.assertGreaterEqual(metrics.lean_theorems, 36)
+        self.assertTrue(metrics.acts[-1][1].endswith(f"–{metrics.total_lines}"))
+
     def test_validation(self) -> None:
         page = pages.build(FIXTURE)
         for old, new in ((pages.CSP, ""), ('href="#example"', 'href="#details"'),

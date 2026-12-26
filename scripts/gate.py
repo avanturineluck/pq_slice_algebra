@@ -487,7 +487,6 @@ def default_batteries(names: Sequence[str], python: str, mypy: Optional[str], lo
                 *mypy_argv,
                 "--cache-dir",
                 str(log_dir / "mypy_cache"),
-                "--ignore-missing-imports",
                 "pq_slice_algebra.py",
                 "tests",
                 "scripts/gate.py",

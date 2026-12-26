@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+from typing import NamedTuple
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import html
@@ -67,7 +68,7 @@ SYMBOLS = {
 class Formula:
     def __init__(self, source: str) -> None:
         self.source = source
-        self.tokens = re.findall(r"\\[A-Za-z]+|\\.|[0-9]+|[^\s]", source)
+        self.tokens = re.findall(r"\\text\{[^}]*\}|\\[A-Za-z]+|\\.|[0-9]+|[^\s]", source)
         self.pos = 0
 
     def peek(self) -> str:
@@ -106,6 +107,8 @@ class Formula:
 
     def atom(self) -> str:
         token = self.take()
+        if token.startswith(r"\text{"):
+            return tag("mtext", ESC(token[6:-1].replace(" ", "\u00a0")))
         if token == "{":
             return self.row("}")
         if token.isdigit():
@@ -148,15 +151,13 @@ class Formula:
             alphabet = ("𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ" if name == "mathbb"
                         else "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵")
             return tag("mi", alphabet[ord(letter) - 65])
-        if name in ("mathrm", "mathsf", "text", "operatorname"):
+        if name in ("mathrm", "mathsf", "operatorname"):
             self.take("{")
             words = []
             while self.peek() != "}":
                 words.append(self.take())
             self.take("}")
             value = ESC("".join(words))
-            if name == "text":
-                return tag("mtext", {"for": "for ", "bytes": " bytes"}.get(value, value))
             font = "sans-serif" if name == "mathsf" else "normal"
             return tag("mi", value, f' mathvariant="{font}"')
         if name == "begin":
@@ -233,7 +234,13 @@ ITEM = re.compile(r"^(-|[0-9]+\.) (.+)$")
 def headings(md: str) -> Outline:
     seen = set()
     result = []
+    fenced = False
     for line in md.splitlines():
+        if line.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
         match = HEADING.fullmatch(line)
         if match:
             marks, title = match.groups()
@@ -389,7 +396,7 @@ toggle.onclick=()=>{
   try{localStorage.setItem('slice-theme',root.dataset.theme)}catch(e){}
 };
 const links=Array.from(document.querySelectorAll('nav a'));
-const sections=links.map(a=>document.getElementById(a.hash.slice(1)));
+const sections=links.map(a=>document.getElementById(decodeURIComponent(a.hash.slice(1))));
 const filter=document.getElementById('filter');
 filter.oninput=()=>{
   const q=filter.value.trim().toLowerCase();
@@ -398,7 +405,7 @@ filter.oninput=()=>{
 let active;
 function highlight(){
   let idx=0;
-  sections.forEach((s,i)=>{if(s.getBoundingClientRect().top<=90)idx=i});
+  sections.forEach((s,i)=>{if(s && s.getBoundingClientRect().top<=90)idx=i});
   if(active===links[idx])return;
   if(active)active.removeAttribute('aria-current');
   active=links[idx];
@@ -445,12 +452,58 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;"
 
 
-def document(md: str, outline: Outline) -> str:
+class RepoMetrics(NamedTuple):
+    total_lines: int = 7617
+    verified_laws: int = 80
+    lean_theorems: int = 26
+    acts: list[tuple[str, str, str]] = ACTS
+
+
+def repo_metrics(repo_root: Path | None = REPO_ROOT) -> RepoMetrics:
+    metrics = RepoMetrics()
+    if repo_root is None:
+        return metrics
+
+    source = repo_root / "pq_slice_algebra.py"
+    if source.is_file():
+        lines = source.read_text(encoding="utf-8").splitlines()
+        starts: dict[str, int] = {}
+        in_bridge = False
+        laws = 0
+        for number, line in enumerate(lines, 1):
+            heading = re.match(r"^# Act (0|I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII) —", line)
+            if heading:
+                starts.setdefault(heading[1], number)
+            if line.startswith("def "):
+                in_bridge = line.startswith("def _run_optional_shrincs_bridge(")
+            if not in_bridge and re.match(r"^\s*verify_law\(", line):
+                laws += 1
+
+        acts = ACTS
+        if all(act in starts for act, _, _ in ACTS):
+            ends = [starts[act] - 1 for act, _, _ in ACTS[1:]] + [len(lines)]
+            acts = [(act, f"{starts[act]}–{end}", topic)
+                    for (act, _, topic), end in zip(ACTS, ends)]
+        metrics = metrics._replace(total_lines=len(lines), verified_laws=laws, acts=acts)
+
+    library = repo_root / "lean" / "PqSliceAlgebra"
+    if library.is_dir():
+        theorems = sum(1 for path in library.glob("*.lean")
+                       for line in path.read_text(encoding="utf-8").splitlines()
+                       if re.match(r"^theorem\s+", line))
+        metrics = metrics._replace(lean_theorems=theorems)
+    return metrics
+
+
+def document(md: str, outline: Outline, repo_root: Path | None = REPO_ROOT) -> str:
+    metrics = repo_metrics(repo_root)
+    summary = (f"{metrics.total_lines:,} lines · {metrics.verified_laws} verified laws · "
+               f"{metrics.lean_theorems} Lean 4 theorems")
     article = render(md, outline)
     nav = "".join(tag("a", ESC(label), f' class="{level}" href="#{slug}"')
                   for level, slug, label in outline)
     acts = "".join(tag("li", f"<strong>Act {act}</strong> · {span} · {topic}")
-                   for act, span, topic in ACTS)
+                   for act, span, topic in metrics.acts)
     companions = "".join(tag("li", tag("a", path, f' href="{REPOSITORY}/blob/main/{path}"'))
                          for path in COMPANIONS)
     license_text = "".join(tag("p", ESC(p)) for p in LICENSE.split("\n\n"))
@@ -461,12 +514,12 @@ def document(md: str, outline: Outline) -> str:
 <title>{ESC(outline[0][2])}</title><style>{STYLE}</style></head>
 <body><header><strong>SPDX-License-Identifier: MIT-0</strong>
 <a href="{REPOSITORY}">pq_slice_algebra</a>
-<span>7,617 lines · 80 verified laws · 26 Lean 4 theorems</span><button id="theme" type="button">Dark theme</button></header>
+<span>{summary}</span><button id="theme" type="button">Dark theme</button></header>
 <div class="layout"><nav aria-label="Table of contents">
 <label for="filter">Table of contents</label>
 <input id="filter" type="search" placeholder="Filter sections">{nav}</nav>
 <main><details><summary>Reference Orientation (Acts 0–XIII Map)</summary>
-<p>Line ranges refer to <code>pq_slice_algebra.py</code> at 5eac1583. Lines 1–74 introduce the notation. Inline and displayed formulas use native MathML.</p>
+<p>Line ranges refer to <code>pq_slice_algebra.py</code>. Inline and displayed formulas use native MathML.</p>
 <ul class="map">{acts}</ul></details>
 <details><summary>Repository Companion Map</summary>
 <ul>{companions}</ul></details>
@@ -548,18 +601,19 @@ def validate(md: str, page: str, outline: Outline) -> None:
     clean("".join(parser.fragments), "rendered text")
 
 
-def build(md: str) -> str:
+def build(md: str, repo_root: Path | None = REPO_ROOT) -> str:
     clean(md, "Markdown")
     outline = headings(md)
     require(outline, "missing heading")
-    page = document(md, outline)
+    page = document(md, outline, repo_root)
     validate(md, page, outline)
     return page
 
 
 def main() -> None:
+    paper = REPO_ROOT / "docs" / "vision-and-concept-paper.md"
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--input-md", type=Path, default=REPO_ROOT / "docs" / "vision-and-concept-paper.md")
+    cli.add_argument("--input-md", type=Path, default=paper)
     cli.add_argument("--out-dir", type=Path)
     cli.add_argument("--out-html", type=Path)
     args = cli.parse_args()
@@ -581,7 +635,8 @@ def main() -> None:
                 require(not path.samefile(other), "aliased paths")
             require(path.resolve() not in other.resolve().parents and
                     other.resolve() not in path.resolve().parents, "file used as directory")
-    page = build(args.input_md.read_text(encoding="utf-8")).encode("utf-8")
+    repo_root = REPO_ROOT if args.input_md.resolve() == paper.resolve() else None
+    page = build(args.input_md.read_text(encoding="utf-8"), repo_root).encode("utf-8")
     for path in outputs:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"" if path == marker else page)
