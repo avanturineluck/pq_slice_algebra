@@ -265,6 +265,8 @@ def _measurement(
 ) -> Dict[str, Any]:
     """Return the scope, cgroup and completeness fields shared by battery and gate records."""
     delta = diff_cgroup(start, end, wall_ns)
+    # Both cpu.stat samples and a stable scope suffice for the required deltas.
+    # Counter discontinuities and optional file errors remain diagnostics in the JSON report.
     scope_changed = not location.overridden and any(
         sample["cgroup_path"] != location.path for sample in (start, end)
     )
@@ -401,16 +403,24 @@ def summary_line(record: Mapping[str, Any]) -> str:
         f"[{record['step']}]",
         f"exit={record['exit_code']}",
         f"failures={'; '.join(record['failures']) or 'none'}",
-        f"start={record['started_utc']}",
-        f"end={record['ended_utc']}",
-        f"wall_s={record['wall_s']:.3f}",
-        f"cpu_user_s={cpu['user'] / 1e6:.3f}",
-        f"cpu_sys_s={cpu['system'] / 1e6:.3f}",
-        f"maxrss_kib={record['maxrss_kib']}",
-        f"scope={scope['attribution']}",
-        f"cgroup={scope['cgroup_path'] or scope['cgroup_dir']}",
-        f"measurement={record['measurement_status']}",
     ]
+    if record.get("bridge_status") not in (None, "n/a"):
+        parts.append(f"bridge={record['bridge_status']}")
+    parts.extend(
+        [
+            f"start={record['started_utc']}",
+            f"end={record['ended_utc']}",
+            f"wall_s={record['wall_s']:.3f}",
+            f"cpu_user_s={cpu['user'] / 1e6:.3f}",
+            f"cpu_sys_s={cpu['system'] / 1e6:.3f}",
+            f"maxrss_kib={record['maxrss_kib']}",
+            f"scope={scope['attribution']}",
+            f"cgroup={scope['cgroup_path'] or scope['cgroup_dir']}",
+            f"measurement={record['measurement_status']}",
+        ]
+    )
+    if record.get("discontinuities"):
+        parts.append(f"discontinuities={len(record['discontinuities'])}")
     for key in CPU_STAT_KEYS:
         sides = {side: (cpu_stat[side] or {}).get(key) for side in ("start", "end", "delta")}
         parts.append(f"cpu.stat.{key}={_span(sides)}")
@@ -454,6 +464,11 @@ def _executable(value: str) -> str:
 
 
 def default_batteries(names: Sequence[str], python: str, mypy: Optional[str], log_dir: Path) -> List[Battery]:
+    if mypy is None and os.sep in python:
+        # A virtual environment can symlink its interpreter while keeping its own mypy.
+        candidate = Path(os.path.abspath(python)).parent / "mypy"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            mypy = str(candidate)
     if mypy is None:
         mypy = shutil.which("mypy")
     mypy_argv = [python, "-m", "mypy"] if mypy is None else [mypy]
@@ -474,7 +489,7 @@ def default_batteries(names: Sequence[str], python: str, mypy: Optional[str], lo
                 str(log_dir / "mypy_cache"),
                 "--ignore-missing-imports",
                 "pq_slice_algebra.py",
-                "tests/test_focused.py",
+                "tests",
                 "scripts/gate.py",
             ],
             {},
@@ -527,6 +542,7 @@ def run_gate(
         "children_user": sum(record["process_cpu_us"]["user"] for record in records),
         "children_system": sum(record["process_cpu_us"]["system"] for record in records),
     }
+    peaks = (record["maxrss_kib"] for record in records if record["maxrss_kib"] is not None)
     gate_record: Dict[str, Any] = {
         "record_type": "gate",
         "step": "whole_gate",
@@ -542,7 +558,7 @@ def run_gate(
             "system": cpu["self_system"] + cpu["children_system"],
             **cpu,
         },
-        "maxrss_kib": max((record["maxrss_kib"] or 0 for record in records), default=None),
+        "maxrss_kib": max(peaks, default=None),
         **measurement,
         "cgroup_error": location.error,
         "log_dir": str(log_dir),
@@ -566,7 +582,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--battery", action="append", choices=BATTERY_NAMES, help="run only this battery (repeatable; default: all)"
     )
     parser.add_argument("--python", default=sys.executable, help="interpreter for the child commands")
-    parser.add_argument("--mypy", help="mypy executable (default: from PATH, then the interpreter's module)")
+    parser.add_argument(
+        "--mypy", help="mypy executable (default: beside --python, then PATH, then the interpreter's module)"
+    )
     return parser
 
 

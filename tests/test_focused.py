@@ -120,6 +120,7 @@ class BridgeStatusTest(unittest.TestCase):
 
     def test_live_module_is_exercised_and_adds_two_laws(self) -> None:
         laws_before = psa._CHECKS_PASSED
+        self.addCleanup(setattr, psa, "_CHECKS_PASSED", laws_before)
         self.assertEqual(self._run({}, lambda name: _StubShrincs), "exercised")
         self.assertEqual(psa._CHECKS_PASSED - laws_before, 2)
 
@@ -233,6 +234,62 @@ class GateAccountingTest(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = gate.main(argv, batteries=batteries)
         return code, [json.loads(line) for line in out.getvalue().splitlines()]
+
+    def test_resolve_cgroup_v2_mountinfo_cases(self) -> None:
+        mount = self.root / "mounted subtree"
+        leaf = mount / "leaf"
+        leaf.mkdir(parents=True)
+        (mount / "escape").symlink_to(self.root, target_is_directory=True)
+        escaped = str(mount).replace(" ", r"\040")
+        mountinfo = f"31 20 0:27 /ns/sub {escaped} rw - cgroup2 cgroup rw\n"
+        read_text = Path.read_text
+
+        def read_fixture(path: Path, *args: Any, **kwargs: Any) -> str:
+            if path == Path("/proc/self/mountinfo"):
+                return mountinfo
+            return read_text(path, *args, **kwargs)
+
+        with mock.patch.object(gate, "live_cgroup_path") as live, mock.patch.object(Path, "read_text", read_fixture):
+            live.return_value = "/ns/sub/leaf"
+            self.assertEqual(gate.resolve_cgroup_v2().directory, leaf.resolve())
+            live.return_value = "/ns/sub/escape"
+            escaped_location = gate.resolve_cgroup_v2()
+            self.assertIsNone(escaped_location.directory)
+            self.assertIn("escapes its mount", escaped_location.error or "")
+
+    def test_unspawnable_battery_keeps_maxrss_none(self) -> None:
+        code, records = self._gate([gate.Battery("missing", ["/nonexistent-pq-slice-executable"], {})])
+        self.assertEqual(code, 1)
+        self.assertEqual([record["step"] for record in records], ["missing", "whole_gate"])
+        for record in records:
+            self.assertIsNone(record["maxrss_kib"])
+
+    def test_default_batteries_prefers_sibling_mypy_and_checks_tests_dir(self) -> None:
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        python = bin_dir / "python3"
+        python.symlink_to(sys.executable)
+        mypy = bin_dir / "mypy"
+        mypy.touch()
+        mypy.chmod(0o755)
+        with mock.patch.object(gate.shutil, "which", return_value="other-mypy"):
+            (battery,) = gate.default_batteries(["types"], str(python), None, self.root)
+        self.assertEqual(battery.argv[0], str(mypy))
+        self.assertEqual(battery.argv[-3:], ["pq_slice_algebra.py", "tests", "scripts/gate.py"])
+
+    def test_summary_line_includes_bridge_and_discontinuities(self) -> None:
+        program = REWRITE + "; print('SHRINCS_BRIDGE_STATUS=absent')"
+        battery = self._battery(
+            "default", program, str(self.cgroup / "cpu.stat"), CPU_STAT.format(90), accepted=("absent",)
+        )
+        code, records = self._gate([battery])
+        self.assertEqual(code, 0)
+        child, whole = records
+        self.assertIn("bridge=absent", gate.summary_line(child))
+        self.assertNotIn("bridge=", gate.summary_line(whole))
+        for record in records:
+            self.assertEqual(record["measurement_status"], "complete")
+            self.assertIn("measurement=complete discontinuities=1", gate.summary_line(record))
 
     def test_passing_command_emits_battery_and_gate_records(self) -> None:
         for name in ("cpu.pressure", "memory.pressure", "io.pressure"):
