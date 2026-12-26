@@ -287,4 +287,55 @@ example :
       · exact absurd parent (by unfold supplied; decide : ¬ supplied ⟨1, 1⟩ = none)
   exact ⟨valid, (columnMultiproof_binds_external_root data combine false supplied valid true).mpr rfl⟩
 
+def ancestorCoord (c : Coord) : Nat → Coord
+  | 0 => c
+  | n + 1 => parentCoord (ancestorCoord c n)
+
+theorem parentCoord_contains (c : Coord) :
+    leafStart (parentCoord c) ≤ leafStart c ∧ leafEnd c ≤ leafEnd (parentCoord c) := by
+  change c.index / 2 * 2 ^ (c.height + 1) ≤ c.index * 2 ^ c.height ∧
+    (c.index + 1) * 2 ^ c.height ≤ (c.index / 2 + 1) * 2 ^ (c.height + 1)
+  rw [Nat.pow_succ, Nat.mul_comm (2 ^ c.height) 2, ← Nat.mul_assoc, ← Nat.mul_assoc]
+  exact ⟨Nat.mul_le_mul_right _ (by omega), Nat.mul_le_mul_right _ (by omega)⟩
+
+private theorem ancestor_formula (c : Coord) (n : Nat) :
+    ancestorCoord c n = ⟨c.height + n, c.index / 2 ^ n⟩ := by
+  induction n with
+  | zero => simp [ancestorCoord]
+  | succ n ih =>
+    rw [ancestorCoord, ih]
+    simp only [parentCoord, Nat.div_div_eq_div_mul, Nat.pow_succ, Nat.add_assoc c.height n 1]
+
+theorem ancestorCoord_reaches_root {D : Nat} {c : Coord} (hc : ValidCoord D c) :
+    ancestorCoord c (D - c.height) = ⟨D, 0⟩ := by
+  rw [ancestor_formula, Nat.add_sub_of_le hc.1, Nat.div_eq_of_lt hc.2]
+
+private theorem compareHeights (a b : Coord) (h : a.height ≤ b.height) :
+    leafEnd a ≤ leafStart b ∨ leafEnd b ≤ leafStart a ∨
+      (leafStart b ≤ leafStart a ∧ leafEnd a ≤ leafEnd b) := by
+  have scale : 2 ^ b.height = 2 ^ (b.height - a.height) * 2 ^ a.height := by
+    rw [← Nat.pow_add, Nat.sub_add_cancel h]
+  unfold leafEnd leafStart
+  rw [scale, ← Nat.mul_assoc, ← Nat.mul_assoc]
+  by_cases before : a.index < b.index * 2 ^ (b.height - a.height)
+  · exact Or.inl (Nat.mul_le_mul_right _ (by omega))
+  have lo : b.index * 2 ^ (b.height - a.height) ≤ a.index := by omega
+  by_cases hi : a.index < (b.index + 1) * 2 ^ (b.height - a.height)
+  · exact Or.inr (Or.inr ⟨Nat.mul_le_mul_right _ lo, Nat.mul_le_mul_right _ (by omega)⟩)
+  · exact Or.inr (Or.inl (Nat.mul_le_mul_right _ (by omega)))
+
+theorem dyadic_intervals_disjoint_or_nested (a b : Coord) :
+    (leafEnd a ≤ leafStart b ∨ leafEnd b ≤ leafStart a) ∨
+    (a.height ≤ b.height ∧ leafStart b ≤ leafStart a ∧ leafEnd a ≤ leafEnd b) ∨
+    (b.height ≤ a.height ∧ leafStart a ≤ leafStart b ∧ leafEnd b ≤ leafEnd a) := by
+  rcases Nat.le_total a.height b.height with h | h
+  · rcases compareHeights a b h with l | r | inside
+    · exact .inl (.inl l)
+    · exact .inl (.inr r)
+    · exact .inr (.inl ⟨h, inside⟩)
+  · rcases compareHeights b a h with l | r | inside
+    · exact .inl (.inr l)
+    · exact .inl (.inl r)
+    · exact .inr (.inr ⟨h, inside⟩)
+
 end PqSliceAlgebra.Slice
