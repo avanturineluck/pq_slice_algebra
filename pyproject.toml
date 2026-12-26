@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pq-slice-algebra"
+version = "0.1.0"
+description = "Executable symbolic reference for post-quantum authenticated slice algebra, BIP-363 (SHRINCS) framing, sparse FiberMonoid trees, and coset-sumcheck multiproofs"
+readme = "README.md"
+license = "MIT-0"
+license-files = ["LICENSE"]
+# typing.TypeAlias, used at module scope, sets this floor.
+requires-python = ">=3.10"
+authors = [{ name = "Avanturine Luck", email = "avanturine@pm.me" }]
+dependencies = ["sympy>=1.12"]
+
+[project.optional-dependencies]
+dev = ["mypy>=1.8"]
+
+[project.urls]
+Repository = "https://github.com/avanturineluck/pq_slice_algebra"
+
+[tool.setuptools]
+py-modules = ["pq_slice_algebra"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true

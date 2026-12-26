@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""
 ===============================================================================
-  pq_slice_algebra_15.py — Formal & Symbolic Algebra for BIP-363 (SHRINCS),
+  pq_slice_algebra.py — Formal & Symbolic Algebra for BIP-363 (SHRINCS),
   Two-Sorted FiberMonoid[V, W] Slices, Tail-Anchored FXMSS, Subfield–Extension
   Coset-Sumcheck R1CS / PoR & CCA-Guarded Threshold Module-LWE KEM
 ===============================================================================
@@ -35,14 +35,14 @@ Symbolic Legend:
                               WotsWitness[W], SlAnchorWitness[W], TweakWitness[W]
 
 Verification commands:
-    python3 -W error pq_slice_algebra_15.py
-    PYTHON_NO_SHRINCS_IMPORT=1 python3 -W error pq_slice_algebra_15.py
-    mypy --ignore-missing-imports pq_slice_algebra_15.py
+    python3 -W error pq_slice_algebra.py
+    PYTHON_NO_SHRINCS_IMPORT=1 python3 -W error pq_slice_algebra.py
+    mypy --ignore-missing-imports pq_slice_algebra.py
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import hashlib
 import importlib
@@ -2253,7 +2253,16 @@ def verify_column_multiproof(
     pk_seed: sp.Expr,
     mp: ColumnMultiproof,
     expected_cols: Sequence[int],
+    *,
+    expected_root: Optional[sp.Expr] = None,
 ) -> bool:
+    """
+    Reconstruct mp.code_root from the opened columns and frontier; expected_cols is read as a set.
+      mp.code_root is the prover's claim: pass expected_root, or compare mp.code_root separately,
+      to bind the opening to an independently authenticated commitment.
+    """
+    if expected_root is not None and mp.code_root != expected_root:
+        return False
     cols_sorted = sorted(set(expected_cols))
     if not cols_sorted or sorted(mp.opened_cols.keys()) != cols_sorted:
         return False
@@ -4134,7 +4143,10 @@ def native_coset_wire_bytes(
     avg_col_frontier_hashes: int,
     extra_ct_bytes: int = 0,
 ) -> dict[str, int]:
-    """Exact wire-byte breakdown of NativeCosetProofWire (+ optional Module-LWE ciphertext)."""
+    """
+    Parameterized wire-byte breakdown of NativeCosetProofWire (+ optional Module-LWE ciphertext):
+      the total is conditional on the supplied avg_col_frontier_hashes, not on a serialized proof.
+    """
     geom = spec.geom
     tower = geom.tower
     fb = tower.base_bytes
@@ -4536,6 +4548,69 @@ def _assert_soundness_and_slack_floors(
 # Act I — Byte-Derived SHA-256 Framing, 29-Domain Separation & shrincs.py Bridge
 # =============================================================================
 
+def _run_optional_shrincs_bridge(
+    adrs: int,
+    adrs_10: int,
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    importer: Callable[[str], Any] = importlib.import_module,
+) -> str:
+    """
+    Run the optional live shrincs.py bridge and print one SHRINCS_BRIDGE_STATUS line:
+      "standalone" (PYTHON_NO_SHRINCS_IMPORT=1), "absent" (no shrincs module on sys.path), or
+      "exercised" (both live laws hold). A shrincs.py that exists but fails to import raises.
+    """
+    lookup: Mapping[str, str] = env if env is not None else os.environ
+    if lookup.get("PYTHON_NO_SHRINCS_IMPORT") == "1":
+        print("  • PYTHON_NO_SHRINCS_IMPORT=1; running standalone without shrincs.py.")
+        print("  • SHRINCS_BRIDGE_STATUS=standalone")
+        return "standalone"
+
+    try:
+        shrincs: Any = importer("shrincs")
+    except ModuleNotFoundError as exc:
+        if exc.name != "shrincs":
+            raise
+        print("  • shrincs.py not on sys.path; skipped live reference bridge.")
+        print("  • SHRINCS_BRIDGE_STATUS=absent")
+        return "absent"
+
+    verify_law(
+        "Live shrincs.py constants & 22 B ADRS / 10 B ADRS[:10] match byte derivations",
+        shrincs.WOTS_C_CONSTANT_SUM == 240
+        and shrincs.SHRINCS_SF_SIGNATURE_SIZE_MIN == 548
+        and shrincs.SHRINCS_SF_SIGNATURE_SIZE_MAX == 4615
+        and shrincs.SHRINCS_SL_SIGNATURE_SIZE == 5777
+        and len(shrincs.WotsCPk(0, 0).serialize()) == adrs
+        and len(shrincs.WotsCGrind(0, 0).serialize()[:10]) == adrs_10,
+    )
+    seed = bytes(range(48))
+    kg_res = shrincs.shrincs_keygen(seed, bytes([shrincs.FXMSS_SHAPE_UNBALANCED, 2]))
+    assert not isinstance(kg_res, shrincs.Err)
+    sk, pk = kg_res
+    msg = b"BIP-363 live bridge test message"
+    sig0 = shrincs.shrincs_sign(msg, b"", sk, 0, None)
+    sig1 = shrincs.shrincs_sign(msg, b"", sk, 1, None)
+    sig2 = shrincs.shrincs_sign(msg, b"", sk, 2, None)
+    assert not isinstance(sig0, shrincs.Err)
+    assert not isinstance(sig1, shrincs.Err)
+    assert not isinstance(sig2, shrincs.Err)
+    verify_law(
+        "Live shrincs.py UXMSS(2) sign/verify round-trip (548/564/564 B) & tamper rejection",
+        len(pk) == 48
+        and len(sig0) == 548
+        and len(sig1) == 564
+        and len(sig2) == 564
+        and shrincs.shrincs_verify(msg, sig0, b"", pk)
+        and shrincs.shrincs_verify(msg, sig1, b"", pk)
+        and shrincs.shrincs_verify(msg, sig2, b"", pk)
+        and not shrincs.shrincs_verify(b"tampered" + msg[8:], sig0, b"", pk)
+        and not shrincs.shrincs_verify(msg, sig0, b"ctx", pk),
+    )
+    print("  • SHRINCS_BRIDGE_STATUS=exercised")
+    return "exercised"
+
+
 # Proof sketch (1.1 — Cached-Midstate & Generalized Block-9 Slack Theorem):
 #   Padding pk_seed (16 B) to pk_seed ‖ 0⁴⁸ (64 B) fills SHA-256 Block 1 exactly,
 #   fixing a reusable midstate across every tweakable call. For total length L ≥ 64,
@@ -4678,46 +4753,7 @@ def act_1_primitives_framing_and_bridge() -> dict[str, Any]:
         and all(int(online_blocks(102 + bv)) == 2 for bv in range(18, 33)),
     )
 
-    if os.environ.get("PYTHON_NO_SHRINCS_IMPORT") != "1":
-        try:
-            shrincs: Any = importlib.import_module("shrincs")
-        except ImportError:
-            print("  • shrincs.py not on sys.path; skipped live reference bridge.")
-        else:
-            verify_law(
-                "Live shrincs.py constants & 22 B ADRS / 10 B ADRS[:10] match byte derivations",
-                shrincs.WOTS_C_CONSTANT_SUM == 240
-                and shrincs.SHRINCS_SF_SIGNATURE_SIZE_MIN == 548
-                and shrincs.SHRINCS_SF_SIGNATURE_SIZE_MAX == 4615
-                and shrincs.SHRINCS_SL_SIGNATURE_SIZE == 5777
-                and len(shrincs.WotsCPk(0, 0).serialize()) == adrs
-                and len(shrincs.WotsCGrind(0, 0).serialize()[:10]) == adrs_10,
-            )
-            seed = bytes(range(48))
-            kg_res = shrincs.shrincs_keygen(seed, bytes([shrincs.FXMSS_SHAPE_UNBALANCED, 2]))
-            assert not isinstance(kg_res, shrincs.Err)
-            sk, pk = kg_res
-            msg = b"BIP-363 live bridge test message"
-            sig0 = shrincs.shrincs_sign(msg, b"", sk, 0, None)
-            sig1 = shrincs.shrincs_sign(msg, b"", sk, 1, None)
-            sig2 = shrincs.shrincs_sign(msg, b"", sk, 2, None)
-            assert not isinstance(sig0, shrincs.Err)
-            assert not isinstance(sig1, shrincs.Err)
-            assert not isinstance(sig2, shrincs.Err)
-            verify_law(
-                "Live shrincs.py UXMSS(2) sign/verify round-trip (548/564/564 B) & tamper rejection",
-                len(pk) == 48
-                and len(sig0) == 548
-                and len(sig1) == 564
-                and len(sig2) == 564
-                and shrincs.shrincs_verify(msg, sig0, b"", pk)
-                and shrincs.shrincs_verify(msg, sig1, b"", pk)
-                and shrincs.shrincs_verify(msg, sig2, b"", pk)
-                and not shrincs.shrincs_verify(b"tampered" + msg[8:], sig0, b"", pk)
-                and not shrincs.shrincs_verify(msg, sig0, b"ctx", pk),
-            )
-    else:
-        print("  • PYTHON_NO_SHRINCS_IMPORT=1; running standalone without shrincs.py.")
+    _run_optional_shrincs_bridge(adrs, adrs_10)
 
     _record_scope(locals())
     return {"block_law": block_law, "slack_law": slack_law, "L_sym": L_sym, "L_tail": L_tail, "B_v": B_v}
@@ -4941,7 +4977,27 @@ def act_3_slice_topology_and_rref_leakage() -> dict[str, Any]:
         if not any((anc, j >> (anc - h)) in terminals for anc in range(h + 1, D_pol + 1))
     }
 
+    # Consistent reference tree: 6 active symbolic terminals, one empty terminal at (0, 7).
+    active_labels = {(0, 0): "L00", (0, 1): "L01", (0, 2): "L02", (0, 3): "L03", (1, 2): "L12", (0, 6): "L06"}
+    ref_tree: dict[tuple[int, int], TreeNode] = {
+        coord: active_node(sp.Symbol(sym_name), ()) for coord, sym_name in active_labels.items()
+    }
+    ref_tree[(0, 7)] = empty_node(DENSE_BIP363_SPEC)
+    for lvl in range(1, D_pol + 1):
+        for j in sorted(idx for (h, idx) in dag_all if h == lvl):
+            if (lvl, j) not in ref_tree:
+                ref_tree[(lvl, j)] = monoid_merge(
+                    DENSE_BIP363_SPEC,
+                    lvl,
+                    j,
+                    ref_tree[(lvl - 1, 2 * j)],
+                    ref_tree[(lvl - 1, 2 * j + 1)],
+                    sp.Symbol("pk_seed"),
+                )
+    ref_root = ref_tree[(D_pol, 0)]
+
     euler_ok = True
+    recon_ok = True
     for mask in range(1, 1 << len(active_terms)):
         𝒮 = {active_terms[k] for k in range(len(active_terms)) if (mask >> k) & 1}
         𝒫_sp = {(k, idx >> (k - h)) for (h, idx) in 𝒮 for k in range(h, D_pol + 1)}
@@ -4961,6 +5017,21 @@ def act_3_slice_topology_and_rref_leakage() -> dict[str, Any]:
             euler_ok = False
             break
 
+        # climb_slice rejects an empty node in frontier_nodes and restores an omitted one via empty_factory.
+        opened_coords = sorted(𝒮, key=lambda c: leaf_interval(c[0], c[1]))
+        ok_sub, root_sub, spine_sub, frontier_sub, _recon_sub = climb_slice(
+            D_pol,
+            opened_coords,
+            {c: ref_tree[c] for c in opened_coords},
+            {c: ref_tree[c] for c in δ𝒮_fr if not ref_tree[c].is_empty},
+            empty_factory=lambda: empty_node(DENSE_BIP363_SPEC),
+            is_empty_fn=lambda nd: nd.is_empty,
+            merge_fn=lambda lvl, idx, L_nd, R_nd: monoid_merge(DENSE_BIP363_SPEC, lvl, idx, L_nd, R_nd, sp.Symbol("pk_seed")),
+        )
+        if not (ok_sub and root_sub == ref_root and spine_sub == 𝒫_sp and frontier_sub == δ𝒮_fr):
+            recon_ok = False
+            break
+
     mixed_opened = {(0, 0): active_node(sp.Symbol("L00"), ()), (1, 2): active_node(sp.Symbol("L12"), ()), (0, 6): active_node(sp.Symbol("L06"), ())}
     mixed_frontier = {(0, 1): active_node(sp.Symbol("F01"), ()), (1, 1): active_node(sp.Symbol("F11"), ())}
     ok_cs, root_cs, spine_cs, frontier_cs, _recon_cs = climb_slice(
@@ -4975,6 +5046,7 @@ def act_3_slice_topology_and_rref_leakage() -> dict[str, Any]:
     verify_law(
         "All 63 mixed-height slices partition 𝒯_𝒜, match climb_slice, and satisfy |∂𝒮| = |𝒫(𝒮)| - 2|𝒮| + 1",
         euler_ok
+        and recon_ok
         and ok_cs
         and root_cs is not None
         and len(frontier_cs) == len(spine_cs) - 2 * 3 + 1
@@ -5773,7 +5845,7 @@ def act_8_pay_to_contract_and_root_pools() -> dict[str, Any]:
 #   • Stride-aligned multiplicative sub-cosets κ_{n_1} ⊂ κ_{n_2} ⊂ κ_{n_3} satisfy exact
 #     2-sparse binomial divisibility Z_{κ_{n_1}}(X) | Z_{κ_{n_2}}(X) (where Z_{κ_n} = X^n - c^n),
 #     eliminating all Horner shift-check trees (ω·X) across range, conservation, and policy proofs.
-#   • Univariate Coset-Sumcheck: for ∑_{x ∈ κ_n} X^k = n·𝟙[k ≡ 0 mod n], decomposing
+#   • Univariate Coset-Sumcheck: for ∑_{x ∈ κ_n} x^k = n·c^k·𝟙[k ≡ 0 mod n] (c = c_shift), decomposing
 #     Mˆ_sum(X) + ∑_w U_w(X)·Wˆ_w(X) = T_pub/n + X·G_sum(X) + Z_{κ_n}(X)·Q_sum^virt(X)
 #     with Mˆ_sum = X·M_G + Z_{κ_n}·M_Q proves arbitrary matrix-free linear systems ⟨U, Wˆ⟩_κ = T_pub
 #     with 1 witness column tree and 0 shift trees, while keeping Δrank = 0 for all t < k_mask.
@@ -6498,7 +6570,31 @@ def act_10_sheaf_policy_clamp_and_r1cs() -> dict[str, Any]:
         and (not verify_native_coset(spec_r1cs_wrong_out, pk_seed, ctx_r1cs, {}, proof_r1cs, salt="a10_r1cs")),
     )
 
-    # 6) Exact Goldilocks (64-bit p, 𝔽_{p²}, 127.7b unique-decoding RS) Production PoR Wire Benchmarks:
+    # 6) Column Multiproof Interface: external root binding, set-valued queries & canonical wire order:
+    col_tr = build_column_tree(
+        SYM_GEOM, pk_seed, sp.Symbol("col_tag_a10"), 0, tuple(sp.Integer(1000 + j) for j in range(SYM_GEOM.n_cols))
+    )
+    col_mp = open_column_multiproof(col_tr, [1, 5, 19])
+    col_mp_bad_leaf = replace(col_mp, opened_cols={**col_mp.opened_cols, 5: sp.Integer(0)})
+    col_fr_coord = min(col_mp.frontier_hashes)
+    col_mp_bad_frontier = replace(col_mp, frontier_hashes={**col_mp.frontier_hashes, col_fr_coord: ZERO_16})
+    q_wire = proof_r1cs.query_cols
+    proof_unsorted = replace(proof_r1cs, query_cols=tuple(reversed(q_wire)))
+    proof_duplicate = replace(proof_r1cs, query_cols=(q_wire[0], *q_wire))
+    verify_law(
+        "Column multiproof opening binds external root, canonicalizes unordered queries & rejects tampering",
+        verify_column_multiproof(SYM_GEOM, pk_seed, col_mp, [1, 5, 19], expected_root=col_tr.root)
+        and verify_column_multiproof(SYM_GEOM, pk_seed, col_mp, [19, 1, 5, 1], expected_root=col_tr.root)
+        and (not verify_column_multiproof(SYM_GEOM, pk_seed, col_mp, [1, 5, 19], expected_root=ZERO_16))
+        and (not verify_column_multiproof(SYM_GEOM, pk_seed, col_mp_bad_leaf, [1, 5, 19], expected_root=col_tr.root))
+        and (not verify_column_multiproof(SYM_GEOM, pk_seed, col_mp_bad_frontier, [1, 5, 19], expected_root=col_tr.root))
+        # Positive control: the unmodified wire passes under the same flags, so only query order or multiplicity differs.
+        and verify_native_coset(spec_r1cs, pk_seed, ctx_r1cs, {}, proof_r1cs, salt="a10_r1cs", allow_custom_cols=True)
+        and (not verify_native_coset(spec_r1cs, pk_seed, ctx_r1cs, {}, proof_unsorted, salt="a10_r1cs", allow_custom_cols=True))
+        and (not verify_native_coset(spec_r1cs, pk_seed, ctx_r1cs, {}, proof_duplicate, salt="a10_r1cs", allow_custom_cols=True)),
+    )
+
+    # 7) Parameterized Goldilocks (64-bit p, 𝔽_{p²}, 127.7b unique-decoding RS) Production PoR Wire Benchmarks:
     spec_gold_1 = CosetSystemSpec(
         geom=GOLDILOCKS_POR_PROD_GEOM,
         sys_coset_n=64,
@@ -7360,7 +7456,7 @@ def act_12_coset_cca_verifiable_enc_and_p2c(a11_ctx: Mapping[str, Any]) -> dict[
         and dec_inv_101 == (1, 1, 0, 1),
     )
 
-    # 5) Exact Category-1 Production CCA-KEM Wire Footprint (CAT1_RLWE_PROD_PROFILE):
+    # 5) Parameterized Category-1 Production CCA-KEM Wire Footprint (CAT1_RLWE_PROD_PROFILE):
     prod_p = CAT1_RLWE_PROD_PROFILE
     n_prod = prod_p.n_sub
     b_prod = prod_p.err_bits
