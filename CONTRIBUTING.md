@@ -29,6 +29,9 @@ One test class runs with `python3 -W error -m unittest discover -s tests -p "tes
 | `MixedHeightSliceTest` | `climb_slice` reconstructs the reference root across terminals of different heights when empty siblings are omitted, and rejects an empty node that is supplied |
 | `ColumnMultiproofTest` | A column opening binds to the caller's `expected_root`, reads queries as a set, and rejects an altered leaf or frontier hash |
 | `GateAccountingTest` | The gate discovers the cgroup v2 mount, reports separate battery and whole-gate deltas, separates battery failures from measurement failures, and treats only `cpu.stat` as mandatory |
+| `ShrincsConcordanceTest` | All 29 Act I frame lengths and compression counts, BIP-340 tag digests, exact N_240 chain count, UXMSS(2)/BXMSS(1) paths, and S = 5777 verification ceilings match docs/shrincs-concordance.md |
+| `CommitRecursionConcordanceTest` | Frontier extremes, D = 3 column opening coordinates, external root and wire-order checks, SheafSliceMonoid cap_depth bounds, shifted-coset power-sum identities, and parameterized wire breakdowns match docs/commit-recursion-concordance.md |
+| `HermiteIntegerConcordanceTest` | Signed w × 64-bit little-endian two's-complement round-trips, buffer and fixed-space tables, center_lift_mod uniqueness and aliasing limits, and Act IX 4 × 16-bit limb-carry vectors match docs/hermite-integer-concordance.md |
 
 Add a focused test when a change introduces behavior that no existing law or test would notice breaking. Prefer extending a law beside the code it describes; use `tests/` for behavior that a normal run cannot reach.
 
