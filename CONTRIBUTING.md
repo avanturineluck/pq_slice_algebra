@@ -15,9 +15,15 @@ python3 scripts/gate.py
 | `default` | `python3 -W error pq_slice_algebra.py` | All laws and the three global auditors pass without warnings, and the live bridge is `exercised` or `absent` |
 | `standalone` | `PYTHON_NO_SHRINCS_IMPORT=1 python3 -W error pq_slice_algebra.py` | The same holds without importing `shrincs.py` |
 | `focused` | `python3 -W error -m unittest discover -s tests -p "test_*.py" -v` | The focused claims below hold |
-| `types` | `mypy --ignore-missing-imports pq_slice_algebra.py tests scripts/gate.py` | The reference, all Python modules under `tests/` and the gate type-check |
+| `types` | `mypy --ignore-missing-imports pq_slice_algebra.py tests scripts/gate.py scripts/build_pages.py` | The reference, all Python modules under `tests/`, the gate and the Pages compiler type-check |
 
 Use `--battery <name>` to run one battery through the gate. The gate runs the source tree and does not build or install a distribution, so a change to `pyproject.toml` also needs `python3 -m pip install .` in a fresh environment.
+
+Build the living concept paper with the Python standard library. The output directory contains `index.html` and an empty `.nojekyll` file.
+
+```sh
+python3 -W error scripts/build_pages.py --input-md docs/vision-and-concept-paper.md --out-dir _site
+```
 
 ### Focused tests
 
@@ -32,6 +38,7 @@ One test class runs with `python3 -W error -m unittest discover -s tests -p "tes
 | `ShrincsConcordanceTest` | All 29 Act I frame lengths and compression counts, BIP-340 tag digests, exact N_240 chain count, UXMSS(2)/BXMSS(1) paths, and S = 5777 verification ceilings match docs/shrincs-concordance.md |
 | `CommitRecursionConcordanceTest` | Frontier extremes, D = 3 column opening coordinates, external root and wire-order checks, SheafSliceMonoid cap_depth bounds, shifted-coset power-sum identities, and parameterized wire breakdowns match docs/commit-recursion-concordance.md |
 | `HermiteIntegerConcordanceTest` | Signed w × 64-bit little-endian two's-complement round-trips, buffer and fixed-space tables, center_lift_mod uniqueness and aliasing limits, and Act IX 4 × 16-bit limb-carry vectors match docs/hermite-integer-concordance.md |
+| `PagesBuildTest` | The compiler produces deterministic standalone HTML with native MathML, checks navigation and links, rejects unsafe input and builds the living paper |
 
 Add a focused test when a change introduces behavior that no existing law or test would notice breaking. Prefer extending a law beside the code it describes; use `tests/` for behavior that a normal run cannot reach.
 

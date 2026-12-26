@@ -1,5 +1,7 @@
 # pq_slice_algebra
 
+Read the [living concept paper](https://avanturineluck.github.io/pq_slice_algebra/) ([Markdown source](docs/vision-and-concept-paper.md)).
+
 `pq_slice_algebra` is an executable symbolic reference for post-quantum authenticated slice algebra. One Python file models selected SHRINCS (BIP-363) constructions, sparse authenticated trees that carry typed weights, and coset-sumcheck proofs with column multiproofs, and it checks the stated laws each time it runs.
 
 The file is organized as Act 0, a reusable library, followed by Acts I–XIII, which exercise that library and print the laws they verify. Hash functions are uninterpreted symbols unless a section says otherwise, so a law describes structure and arithmetic rather than the strength of a hash.
@@ -8,6 +10,7 @@ The file is organized as Act 0, a reusable library, followed by Acts I–XIII, w
 
 | If you are interested in | Read | What it covers |
 | --- | --- | --- |
+| Overview | [living concept paper](https://avanturineluck.github.io/pq_slice_algebra/) ([Markdown source](docs/vision-and-concept-paper.md)) | How the reference connects to the design questions and formal proofs |
 | SHRINCS and BIP-363 | Acts I, IV–VI | Byte-derived SHA-256 framing, WOTS+C and WOTS-TW chains, FXMSS tree shapes, and the composite scheme with its `2^40`-signature hypertree |
 | Authenticated sparse trees | Act 0 §0.2, Acts II–III | The `FiberMonoid` interface, sparse merges, `climb_slice` reconstruction, and the spine, frontier and hidden-node partition |
 | Coset-sumcheck and multiproofs | Act 0 §§0.3–0.4, Acts IX–X | Field towers, coset geometry, column trees and multiproofs, limb-carry range proofs, capability sheaves and R1CS gates |
@@ -38,7 +41,7 @@ The gate runs four batteries in sequence. Each can also be run directly.
 | `default` | `python3 -W error pq_slice_algebra.py` | Every law holds without warnings, with the live `shrincs.py` bridge when that module is importable |
 | `standalone` | `PYTHON_NO_SHRINCS_IMPORT=1 python3 -W error pq_slice_algebra.py` | Every law holds with the bridge switched off |
 | `focused` | `python3 -W error -m unittest discover -s tests -p "test_*.py" -v` | Bridge states, sparse reconstruction, column openings and gate accounting behave as documented |
-| `types` | `mypy --ignore-missing-imports pq_slice_algebra.py tests/test_focused.py scripts/gate.py` | The reference, its tests and the gate type-check |
+| `types` | `mypy --ignore-missing-imports pq_slice_algebra.py tests scripts/gate.py scripts/build_pages.py` | The reference, its tests, the gate and the Pages compiler type-check |
 
 The gate needs Linux with cgroup v2. It writes one JSON object per line to standard output, one for each battery and one for the whole gate, with start samples, end samples and deltas for cgroup CPU, pressure and memory beside the wall time and the process CPU time. A readable line for each record goes to standard error and to `gate.log` in the log directory. The exit code is `0` when everything passed and was measured, `1` when a battery failed, and `2` for a usage, preflight or measurement failure. `python3 scripts/gate.py --help` lists the options.
 
@@ -94,9 +97,11 @@ The model covers selected SHRINCS constructions and does not claim complete conf
 These notes compare the model with published challenge contracts at fixed revisions. Nothing in this repository is a submission to, or a certificate for, any of them.
 
 - **`shrincs.golf` at `23a85bd2`:** the contract asks for a stateless, deterministic signature scheme with a 16-byte public key, while the BIP-363 composite key modeled here has 48 bytes. It requires strong unforgeability (SUF-CMA) with success probability at most `Q / 2^127` for `Q` hash calls in the random-oracle model, over a lifetime of `2^40` signing requests. Key generation and signing have compression tail budgets of 395,263 and 3,744,996. Each compression costs 130 cycles, and verification must satisfy `C <= 200*S` and `5024*N_verify <= 4121*S`, where `S` is the signature size in bytes, `C` the cycle bound and `N_verify` the compression count. The closest material is the framing in Act I, the chain arithmetic in Act IV and the `2^40` hypertree in Act VI. The stateful FXMSS half of SHRINCS in Act V has no counterpart in that contract.
-- **`commit.golf` at `50c9c5c2`:** `submission/` already holds a salted Merkle commitment with a complete certificate, so another generic Merkle construction would add little. The machine interface supplies private randomness through the `t0=2` system call, which `check` may not use, and passes opening positions sorted as little-endian `u64` values. Four newer tracks, `commit-golf-{64,96}-32-{product,pareto}`, had verifier contracts but no submissions at that revision. The closest material is `climb_slice` and the column multiproofs. `verify_column_multiproof` reads the expected columns as a set, while `verify_native_coset` accepts only sorted, distinct query positions.
+- **`commit.golf` at `50c9c5c2`:** `submission/`, `submission-pareto/` and all four `submission-commit-golf-{64,96}-32-{product,pareto}/` directories contain `Solution.lean`, `claim.json` and `programs.json`. The directory listing alone gives no certificate result. The machine interface supplies private randomness through the `t0=2` system call, which `check` may not use, and passes opening positions sorted as little-endian `u64` values. The closest material is `climb_slice` and the column multiproofs. `verify_column_multiproof` reads the expected columns as a set, while `verify_native_coset` accepts only sorted, distinct query positions.
 - **`recursion.fast` at `58c98d9a`:** the contract concerns recursive proofs over batches of Keccak-256 hashes with machine-checked knowledge soundness. The overlap is limited to general questions of transcript and proof representation. This repository has no recursive prover and makes no knowledge-soundness claim.
 - **`hermite-svp` at `f07becf1`:** the overlap is limited to defensive integer representation. That contract uses signed, little-endian, multi-limb 64-bit integers, while this model uses signed bit planes modulo a prime and unsigned 16-bit limbs. This repository offers no lattice-reduction method.
+
+See the [SHRINCS concordance](docs/shrincs-concordance.md), [commitment and recursion concordance](docs/commit-recursion-concordance.md) and [Hermite integer concordance](docs/hermite-integer-concordance.md) for the comparisons at these revisions.
 
 ## Security
 

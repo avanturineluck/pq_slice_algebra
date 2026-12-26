@@ -491,6 +491,7 @@ def default_batteries(names: Sequence[str], python: str, mypy: Optional[str], lo
                 "pq_slice_algebra.py",
                 "tests",
                 "scripts/gate.py",
+                "scripts/build_pages.py",
             ],
             {},
         ),
