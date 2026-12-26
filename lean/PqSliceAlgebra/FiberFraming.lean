@@ -191,4 +191,66 @@ example :
       · rfl
   exact ⟨active_zero_ne_empty 10 0, (reconstruct_conserves_channel_sum data digest valid).trans rfl⟩
 
+
+def checkedAdd (bound a b : Nat) : Option Nat :=
+  if a + b ≤ bound then some (a + b) else none
+
+theorem checkedAdd_assoc_of_sum_le (bound a b c : Nat) :
+    (a + b + c ≤ bound →
+      (checkedAdd bound a b).bind (checkedAdd bound · c) = some (a + b + c) ∧
+      (checkedAdd bound b c).bind (checkedAdd bound a ·) = some (a + b + c)) ∧
+    (bound < a + b → checkedAdd bound a b = none) := by
+  constructor
+  · intro h
+    have hab : a + b ≤ bound := by omega
+    have hbc : b + c ≤ bound := by omega
+    have hall : a + (b + c) ≤ bound := by omega
+    simp [checkedAdd, hab, hbc, hall, Nat.add_assoc]
+  · intro h
+    unfold checkedAdd
+    exact if_neg (by omega : ¬ a + b ≤ bound)
+
+def checkedEvalWeight {D : Type u} (bound : Nat) (data : Nat → SparseNode D Nat) :
+    Nat → Nat → Option Nat
+  | 0, i =>
+    let w := (data i).wireOr 0
+    if w ≤ bound then some w else none
+  | k + 1, i => do
+    let a ← checkedEvalWeight bound data k (2 * i)
+    let b ← checkedEvalWeight bound data k (2 * i + 1)
+    checkedAdd bound a b
+
+private theorem checkedSum (bound : Nat) (data : Nat → SparseNode D Nat) (k idx : Nat) :
+    checkedEvalWeight bound data k idx =
+      let s := rangeSum (fun j => (data j).wireOr 0) (Slice.leafStart ⟨k, idx⟩) (2 ^ k)
+      if s ≤ bound then some s else none := by
+  induction k generalizing idx with
+  | zero => simp [checkedEvalWeight, rangeSum, Slice.leafStart]
+  | succ k ih =>
+    have start : Slice.leafStart ⟨k + 1, idx⟩ = Slice.leafStart ⟨k, 2 * idx⟩ := by
+      change idx * 2 ^ (k + 1) = 2 * idx * 2 ^ k
+      rw [Nat.pow_succ, Nat.mul_comm (2 ^ k) 2, ← Nat.mul_assoc, Nat.mul_comm idx 2]
+    have mid : Slice.leafStart ⟨k, 2 * idx + 1⟩ = Slice.leafStart ⟨k, 2 * idx⟩ + 2 ^ k := by
+      simp [Slice.leafStart, Nat.add_mul]
+    have combine (a b : Nat) :
+        (if a ≤ bound then some a else none).bind (fun x =>
+          (if b ≤ bound then some b else none).bind (fun y => checkedAdd bound x y)) =
+          (if a + b ≤ bound then some (a + b) else none) := by
+      by_cases ha : a ≤ bound
+      · by_cases hb : b ≤ bound
+        · simp [ha, hb, checkedAdd]
+        · simp [ha, hb, show ¬ a + b ≤ bound by omega]
+      · simp [ha, show ¬ a + b ≤ bound by omega]
+    simp only [checkedEvalWeight, ih, start, mid, Nat.pow_succ, Nat.mul_two, rangeSum_append]
+    exact combine _ _
+
+theorem checkedEvalSubtree_eq_some_of_rangeSum_le (bound : Nat)
+    (data : Nat → SparseNode D Nat) (k idx : Nat) :
+    checkedEvalWeight bound data k idx =
+      some (rangeSum (fun j => (data j).wireOr 0) (Slice.leafStart ⟨k, idx⟩) (2 ^ k)) ↔
+    rangeSum (fun j => (data j).wireOr 0) (Slice.leafStart ⟨k, idx⟩) (2 ^ k) ≤ bound := by
+  rw [checkedSum]
+  dsimp only
+  split <;> simp_all
+
 end PqSliceAlgebra.FiberFraming
