@@ -429,20 +429,20 @@ addEventListener('afterprint',()=>closed.forEach(d=>{d.open=false}));
 """
 
 ACTS = [
-    ("0", "75–4547", "Frames, fibers, fields, proof engine and exposure analysis"),
-    ("I", "4548–4762", "Byte framing and reference comparison"),
-    ("II", "4763–4945", "Typed merge and wire projection"),
-    ("III", "4946–5139", "Mixed-height cuts and exposure"),
-    ("IV", "5140–5218", "One-time chains and antichains"),
-    ("V", "5219–5296", "Authentication paths and tree topology"),
-    ("VI", "5297–5392", "Overlapping openings and hypertree lifetime"),
-    ("VII", "5393–5680", "Detached witnesses and quorum vaults"),
-    ("VIII", "5681–5837", "Watch-only policies and root pools"),
-    ("IX", "5838–6166", "Nested cosets and reserve arithmetic"),
-    ("X", "6167–6635", "Capabilities, constraints and opening sizes"),
-    ("XI", "6636–6959", "Threshold shares and encapsulation"),
-    ("XII", "6960–7515", "Combined verification and ciphertexts"),
-    ("XIII", "7516–7617", "Scalar exposure and nonce reuse"),
+    ("0", "75–4643", "Frames, fibers, fields, proof engine and exposure analysis"),
+    ("I", "4644–4828", "Byte framing and reference comparison"),
+    ("II", "4829–5011", "Typed merge and wire projection"),
+    ("III", "5012–5205", "Mixed-height cuts and exposure"),
+    ("IV", "5206–5284", "One-time chains and antichains"),
+    ("V", "5285–5362", "Authentication paths and tree topology"),
+    ("VI", "5363–5458", "Overlapping openings and hypertree lifetime"),
+    ("VII", "5459–5746", "Detached witnesses and quorum vaults"),
+    ("VIII", "5747–5903", "Watch-only policies and root pools"),
+    ("IX", "5904–6232", "Nested cosets and reserve arithmetic"),
+    ("X", "6233–6701", "Capabilities, constraints and opening sizes"),
+    ("XI", "6702–7025", "Threshold shares and encapsulation"),
+    ("XII", "7026–7581", "Combined verification and ciphertexts"),
+    ("XIII", "7582–7683", "Scalar exposure and nonce reuse"),
 ]
 
 LICENSE = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so.
@@ -453,9 +453,9 @@ CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'
 
 
 class RepoMetrics(NamedTuple):
-    total_lines: int = 7617
+    total_lines: int = 7683
     verified_laws: int = 80
-    lean_theorems: int = 26
+    lean_theorems: int = 36
     acts: list[tuple[str, str, str]] = ACTS
 
 
@@ -495,17 +495,29 @@ def repo_metrics(repo_root: Path | None = REPO_ROOT) -> RepoMetrics:
     return metrics
 
 
-def document(md: str, outline: Outline, repo_root: Path | None = REPO_ROOT) -> str:
+def repository_sections(repo_root: Path) -> tuple[str, str]:
     metrics = repo_metrics(repo_root)
     summary = (f"{metrics.total_lines:,} lines · {metrics.verified_laws} verified laws · "
                f"{metrics.lean_theorems} Lean 4 theorems")
-    article = render(md, outline)
-    nav = "".join(tag("a", ESC(label), f' class="{level}" href="#{slug}"')
-                  for level, slug, label in outline)
+    header = f'<a href="{REPOSITORY}">pq_slice_algebra</a>\n<span>{summary}</span>'
     acts = "".join(tag("li", f"<strong>Act {act}</strong> · {span} · {topic}")
                    for act, span, topic in metrics.acts)
     companions = "".join(tag("li", tag("a", path, f' href="{REPOSITORY}/blob/main/{path}"'))
                          for path in COMPANIONS)
+    maps = f"""<details><summary>Reference Orientation (Acts 0–XIII Map)</summary>
+<p>Line ranges refer to <code>pq_slice_algebra.py</code>. Inline and displayed formulas use native MathML.</p>
+<ul class="map">{acts}</ul></details>
+<details><summary>Repository Companion Map</summary>
+<ul>{companions}</ul></details>
+"""
+    return header, maps
+
+
+def document(md: str, outline: Outline, repo_root: Path | None = REPO_ROOT) -> str:
+    header, maps = repository_sections(repo_root) if repo_root is not None else ("", "")
+    article = render(md, outline)
+    nav = "".join(tag("a", ESC(label), f' class="{level}" href="#{slug}"')
+                  for level, slug, label in outline)
     license_text = "".join(tag("p", ESC(p)) for p in LICENSE.split("\n\n"))
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -513,17 +525,11 @@ def document(md: str, outline: Outline, repo_root: Path | None = REPO_ROOT) -> s
 <meta http-equiv="Content-Security-Policy" content="{CSP}">
 <title>{ESC(outline[0][2])}</title><style>{STYLE}</style></head>
 <body><header><strong>SPDX-License-Identifier: MIT-0</strong>
-<a href="{REPOSITORY}">pq_slice_algebra</a>
-<span>{summary}</span><button id="theme" type="button">Dark theme</button></header>
+{header}<button id="theme" type="button">Dark theme</button></header>
 <div class="layout"><nav aria-label="Table of contents">
 <label for="filter">Table of contents</label>
 <input id="filter" type="search" placeholder="Filter sections">{nav}</nav>
-<main><details><summary>Reference Orientation (Acts 0–XIII Map)</summary>
-<p>Line ranges refer to <code>pq_slice_algebra.py</code>. Inline and displayed formulas use native MathML.</p>
-<ul class="map">{acts}</ul></details>
-<details><summary>Repository Companion Map</summary>
-<ul>{companions}</ul></details>
-<article>{article}</article><footer><strong>MIT No Attribution (MIT-0)</strong>{license_text}</footer>
+<main>{maps}<article>{article}</article><footer><strong>MIT No Attribution (MIT-0)</strong>{license_text}</footer>
 </main></div><script>{SCRIPT}</script></body></html>
 """
 

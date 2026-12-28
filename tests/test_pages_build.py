@@ -62,6 +62,12 @@ class PagesBuildTest(unittest.TestCase):
 
     def test_standalone_and_directory(self) -> None:
         page = self.build_twice("--input-md", self.source)
+        self.assertNotIn("pq_slice_algebra", page)
+        self.assertNotIn("<a ", page.partition("</header>")[0])
+        self.assertNotIn("<span>", page.partition("</header>")[0])
+        self.assertNotIn("<details>", page)
+        self.assertNotIn("Reference Orientation (Acts 0–XIII Map)", page)
+        self.assertNotIn("Repository Companion Map", page)
         output = self.root / "standalone.html"
         self.cli("--input-md", self.source, "--out-html", output)
         self.assertEqual(output.read_bytes(), page.encode("utf-8"))
@@ -135,5 +141,9 @@ class PagesBuildTest(unittest.TestCase):
         page = self.build_twice()
         self.assertIn(pages.CSP, page)
         self.assertIn("<math", page)
-        self.assertIn("https://github.com/avanturineluck/pq_slice_algebra", page)
+        header = page.partition("</header>")[0]
+        self.assertIn('<a href="https://github.com/avanturineluck/pq_slice_algebra">pq_slice_algebra</a>', header)
+        self.assertRegex(header, r"<span>[\d,]+ lines · \d+ verified laws · \d+ Lean 4 theorems</span>")
+        self.assertIn("<details><summary>Reference Orientation (Acts 0–XIII Map)</summary>", page)
+        self.assertIn("<details><summary>Repository Companion Map</summary>", page)
         self.assertIn("Place in a shared community endeavour", page)
