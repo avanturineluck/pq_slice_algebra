@@ -523,9 +523,9 @@ A zero-weight tweak can contribute to the public root while an authorization use
 
 The crown example is especially instructive. It compares the aggregate frontier value with the value of a designated policy subtree. Under nonnegative transparent arithmetic, equality means that the remaining frontier contributes zero in the compared channels.
 
-That conclusion depends on the interpretation of zero, the admissibility of the channels and the status of the designated subtree. The transparent and plaintext-codeword paths both require the designated subtree to be occupied, and each writes the condition in its own form. A common application specification should settle the intended predicate and then establish agreement of its implementations.
+That conclusion depends on the interpretation of zero, the admissibility of the channels and the status of the designated subtree. Both paths take the occupancy condition from Layer 1, and each compares the values in its own representation. A common application specification should settle the intended predicate and then establish agreement of its implementations.
 
-In `verify_transparent_slice`, `crown_fast_path` (lines 1345–1349) combines three conditions. The coordinate `left_pol` lies on the structural frontier, `not l1.recon[left_pol].is_empty` holds, and the aggregate frontier value equals the wire value of the policy subtree. The second condition matters because a structural frontier coordinate can denote an omitted empty node, whose zero value would match a frontier that contributes nothing. The Layer-1 result combines the first two conditions in `left_policy_in_frontier` (line 1298), which the plaintext-codeword verifier uses. An occupied policy subtree of weight zero still qualifies, so presence and value remain separate questions.
+In `verify_transparent_slice`, `crown_fast_path` (lines 1348–1352) uses the Layer-1 result `left_policy_in_frontier` (line 1302) and compares the aggregate frontier value with the wire value of the policy subtree. Layer 1 checks both that `left_pol` lies on the structural frontier and that the reconstructed node there is occupied. An omitted empty node would otherwise match a frontier that contributes nothing. An occupied policy subtree of weight zero still qualifies. The plaintext-codeword verifier uses the same presence check.
 
 Watch-only derivation likewise concerns a particular allocation of information. The absence of a signing key from a derivation function is a useful structural property. The confidentiality of its other inputs, the linkability of its outputs and the authority represented by an invoice require independent definitions.
 
@@ -591,7 +591,7 @@ A successful outer result establishes the consistency of the represented authent
 
 Every verification interface should identify where its expected values originate.
 
-`verify_column_multiproof` (lines 2292–2334) reconstructs a digest and compares it with `mp.code_root`, which is the prover's own claim. Its optional argument `expected_root` also binds the opening to a commitment that the caller has authenticated separately. A caller that omits the argument must compare `mp.code_root` itself, as the native verifier does when it checks committed column roots against a mapping of expected roots.
+`verify_column_multiproof` (lines 2295–2337) reconstructs a digest and compares it with `mp.code_root`, which is the prover's own claim. Its optional argument `expected_root` also binds the opening to a commitment that the caller has authenticated separately. A caller that omits the argument must compare `mp.code_root` itself, as the native verifier does when it checks committed column roots against a mapping of expected roots.
 
 The distinction generalizes. A complete application statement can involve a public key, an authenticated outer coordinate, a capability index, a field geometry, an expected code root, a relation and its public inputs.
 
@@ -603,11 +603,11 @@ An application can make their composition clearer by deriving the relevant publi
 
 This is an engineering responsibility even when each individual component has a strong formal correctness theorem.
 
-`verify_native_coset` shows how much of this a verifier can check for its caller. The arguments `sheaf` and `expected_sheaf_roots` belong together, and supplying only one of them makes the function return `False` (lines 3826–3827). When both are present, every capability opening in the proof is checked against its expected sheaf root (lines 3828–3834). Column proofs are checked separately against `expected_roots` (lines 3864–3869).
+`verify_native_coset` shows how much of this a verifier can check for its caller. The arguments `sheaf` and `expected_sheaf_roots` belong together, and supplying only one of them makes the function return `False` (lines 3857–3858). When both are present, every capability opening in the proof is checked against its expected sheaf root (lines 3859–3865). Column proofs are checked separately against `expected_roots` (lines 3895–3900).
 
-The optional mapping `expected_cap_bindings` connects the two checks (lines 3835–3843). It assigns a committed identifier `cid` a coordinate and a capability index `cap_id`, and the function refuses unless `expected_roots[cid]` equals the root opened for that capability at that coordinate. Bindings supplied without the sheaf inputs are refused as well. A focused test keeps the capability opening fixed and supplies a valid proof about another codeword. The composed decision accepts that pair without the binding and refuses it with the binding.
+The optional mapping `expected_cap_bindings` connects the two checks (lines 3866–3874). It assigns a committed identifier `cid` a coordinate and a capability index `cap_id`, and the function refuses unless `expected_roots[cid]` equals the root opened for that capability at that coordinate. Bindings supplied without the sheaf inputs are refused as well. A focused test keeps the capability opening fixed and supplies a valid proof about another codeword. The composed decision accepts that pair without the binding and refuses it with the binding.
 
-Two limits remain with the caller. A committed identifier left out of the mapping stays unbound. When neither sheaf argument is passed, `verify_native_coset` ignores any `proof.cap_openings`, so an accepted proof then says nothing about the capability openings it carries.
+A caller can require bindings for selected committed identifiers with `required_bound_ids` or for every committed identifier with `require_all_committed_bound` (lines 3849–3856). The verifier rejects unknown identifiers and missing required bindings. Other identifiers omitted from the mapping stay unbound. When the caller supplies neither sheaf argument, `verify_native_coset` rejects nonempty `proof.cap_openings` by default (lines 3847–3848). A caller that sets `allow_unchecked_cap_openings=True` accepts responsibility for checking those openings separately.
 
 ### 6.3 Three cryptographic models
 
@@ -675,7 +675,7 @@ These properties provide a useful basis for expressing relations between capabil
 
 The admissibility conditions deserve explicit treatment. A multiplicative coset requires a nonzero shift. A slot map requires distinct points and a declared ordering. Arithmetic requiring division needs the relevant denominators to be invertible. A size parameter alone does not express these conditions.
 
-`CosetGeometry.__post_init__` checks the first of these conditions directly. It requires `c_shift % p != 0` (line 2119) beside the test that the shifted domain is disjoint from the evaluation domain (line 2120). The disjointness test alone would accept a zero shift, because \(0^N\neq1\) for positive \(N\), while multiplication by zero collapses the entire domain to one point. With a nonzero shift, the coset cardinality argument applies to a geometry supplied by a caller as well as to those defined in the source. Both checks are `assert` statements, so they apply only when the interpreter runs without optimization.
+`CosetGeometry.__post_init__` checks the first of these conditions directly. It requires `c_shift % p != 0` (line 2122) beside the test that the shifted domain is disjoint from the evaluation domain (line 2123). The disjointness test alone would accept a zero shift, because \(0^N\neq1\) for positive \(N\), while multiplication by zero collapses the entire domain to one point. With a nonzero shift, the coset cardinality argument applies to a geometry supplied by a caller as well as to those defined in the source. Both checks are `assert` statements, so they apply only when the interpreter runs without optimization.
 
 ### 7.3 The constant-term identity
 
@@ -691,7 +691,7 @@ n c^k & n\mid k,\\
 
 The shift factor matters when the exponent is a positive multiple of \(n\).
 
-The explanatory sketch of Act IX states the identity with this factor (line 5883), and a focused test checks it on a shifted coset of four points. The constant-term argument also has a particularly clean formulation in which the factor does not appear.
+The explanatory sketch of Act IX states the identity with this factor (line 5914), and a focused test checks it on a shifted coset of four points. The constant-term argument also has a particularly clean formulation in which the factor does not appear.
 
 For a polynomial \(R(X)\) of degree strictly below \(n\),
 
@@ -802,11 +802,11 @@ Similarly, the decoding margin is a conditional calculation about bounded arithm
 
 The symbolic source uses a proof-verification condition before producing a partial decapsulation result. The intended relationship between the public statement being checked, the ciphertext being processed and the surrounding application should be explicit in any concrete specification.
 
-`cca_guarded_mlwe_partial_decapsulate` (lines 3998–4021) states part of that relationship in code. It first collects every `ModuleLweEncapOp` of `spec` and returns `None` if there is none, or if any of them holds a ciphertext different from the argument `ct` (lines 4016–4018). It then verifies the proof against `spec`, and only after both checks does it pass `ct.p_B` to `smudged_mlwe_partial_decrypt`. The decision therefore covers the actual decryption input.
+`cca_guarded_mlwe_partial_decapsulate` (lines 4029–4052) states part of that relationship in code. It first collects every `ModuleLweEncapOp` of `spec` and returns `None` if there is none, or if any of them holds a ciphertext different from the argument `ct` (lines 4047–4049). It then verifies the proof against `spec`, and only after both checks does it pass `ct.p_B` to `smudged_mlwe_partial_decrypt`. The decision therefore covers the actual decryption input.
 
 Act XII checks that the guard refuses when `spec` and `ct` both carry an altered ciphertext. A focused test covers two complementary cases. In the first, a genuine `spec` and proof accompany a different ciphertext. In the second, the proof verifies but its `spec` contains no encapsulation relation. The guard returns `None` in both.
 
-The rest of the statement remains with the caller. The public matrix and public share enter through `spec`, and the committed roots enter through `expected_roots`. The guard calls `verify_native_coset` without sheaf arguments, so any `proof.cap_openings` are ignored here and a link to an opened capability needs its own check.
+The public matrix and public share enter through `spec`, and the committed roots enter through `expected_roots`. The guard calls `verify_native_coset` without sheaf arguments and inherits its default rejection of nonempty `proof.cap_openings` (lines 4050–4051). When the proof carries no capability openings, the caller must separately link any independently opened capability to the corresponding entry in `expected_roots`.
 
 The resulting architecture should make the distinction between an arithmetic demonstration and an encapsulation protocol visible at its public interface. Names referring to chosen-ciphertext security, standardized algorithms or security categories express substantial additional obligations. They require their own documented definitions and evidence.
 
@@ -835,7 +835,7 @@ A displayed SymPy equation constructed with `evaluate=False` is a presentation o
 
 The reference should make these distinctions easy to see in the narrative, in the names of examples and in generated summaries.
 
-The 7,652-line `pq_slice_algebra.py` verifies 80 executable laws when the optional reference bridge reports `standalone` or `absent`. The count is 82 when the bridge reports `exercised`, because the live comparison adds two laws. A measured run at revision `5eac1583` also audited 846 names for glyph discipline, 36 fixed-arity primitives and 2 production soundness floors. Its environment was Python 3.15.2 with `sympy==1.14.0` and `mypy==2.5.0`, and execution with `-W error` produced zero warnings.
+The 7,683-line `pq_slice_algebra.py` verifies 80 executable laws when the optional reference bridge reports `standalone` or `absent`. The count is 82 when the bridge reports `exercised`, because the live comparison adds two laws. A measured run at revision `5eac1583` also audited 846 names for glyph discipline, 36 fixed-arity primitives and 2 production soundness floors. Its environment was Python 3.15.2 with `sympy==1.14.0` and `mypy==2.5.0`, and execution with `-W error` produced zero warnings.
 
 Three other bodies of evidence stand beside the executable. The Lean 4 (`v4.33.1`) library contains 36 public theorems. The three concordance documents, `docs/*-concordance.md`, relate the model to external contracts at pinned revisions. The focused tests in `tests/` recompute derived entries of those documents and exercise behavior that an ordinary run of the reference does not reach. Each of these supports its own kind of claim, and Section 10.3 describes how they divide the work.
 
@@ -1035,7 +1035,7 @@ The following properties are proposals. None has the status of an adopted reposi
 
 ### One structural cut for an ordered selection
 
-**Proposed property.** Let \(\mathcal T_{\mathcal A}\) be sibling-closed, full binary down to its terminal partition, and let \(\mathcal S\) be a nonempty set of its terminals. No tree node lies strictly below a selected terminal. The set determines one ancestor spine and one structural sibling frontier, independently of enumeration. A canonical wire sequence lists the selected intervals from left to right and rejects duplicates and departures from that order. The spine, frontier and hidden interior partition the declared tree, and the frontier cardinality satisfies \(f=p-2s+1\).
+**Proposed property.** Let \(\mathcal T_{\mathcal A}\) be sibling-closed, full binary down to its terminal partition, and let \(\mathcal S\) be a nonempty set of its terminals. Descent stops at each selected terminal, even when it is an internal node of the underlying tree. No strict descendant of that terminal enters the cut. The set determines one ancestor spine and one structural sibling frontier, independently of enumeration. A canonical wire sequence lists the selected intervals from left to right and rejects duplicates and departures from that order. The spine, frontier and hidden interior partition the declared tree, and the frontier cardinality satisfies \(f=p-2s+1\).
 
 **Reason.** This is the common mathematical basis of outer authentication, capability disclosure and column multiproofs. It permits independent implementations to agree on which positions are relevant before they encode or hash any value.
 
@@ -1080,6 +1080,14 @@ The following properties are proposals. None has the status of an adopted reposi
 **Reason.** Root reconstruction, selective opening and arithmetic verification become composable when the statement connecting them is explicit. This also permits a reviewer to identify exactly which conclusions each successful verification supports.
 
 **Scope and cost.** The proposal requires an application-level statement definition. It does not prescribe one universal transcript or imply a particular cryptographic security theorem.
+
+### What an authenticated slice tells its caller: two end-to-end traces
+
+A caller holds the root of an eight-leaf column tree and requests \([5,1,5]\). The opening routine sorts and deduplicates the request to \([1,5]\). At height zero the missing siblings are leaves 0 and 4. At height one the two reconstructed parents need siblings 1 and 3. The resulting height-two nodes are siblings of each other, so the four frontier coordinates are \((0,0),(0,4),(1,1),(1,3)\). The verifier checks the exact set of opened columns and compares the reconstructed root with the root the caller supplied. A different root, an extra column or a missing column defeats that check. The native proof carries an ordered sequence. Even when the caller permits custom queries, the verifier rejects \([5,1]\) and \([1,1,5]\).
+
+Now let a zero-weight key sign at leaf 2 in a tree of depth two. An empty left policy subtree contributes zero, as does a present subtree of weight zero. Only the present subtree supplies an authenticated frontier node at \((1,0)\). With the remaining frontier weight zero, that node satisfies the crown comparison. In its absence the verifier evaluates the ordinary clauses, and a clause requiring one vote from the zero-weight key fails.
+
+The same distinction survives a change of representation. Encode four zero slots and merge the resulting codeword with an unallocated sibling. The merge refreshes the mask while preserving the four slot values. The parent still has a column root, so the caller can open its capability and reconstruct the sheaf root. The caller supplies that root independently and binds the committed column to the parent coordinate and capability. Requiring coverage of every committed column makes a missing binding a verification failure. An absent branch has no capability root to open.
 
 ### What should remain outside the invariant set
 
@@ -1317,7 +1325,9 @@ The Python reference contains two's-complement bit-plane decomposition, modular 
 
 The [integer concordance](https://github.com/avanturineluck/pq_slice_algebra/blob/main/docs/hermite-integer-concordance.md) compares these representations and states where each one returns the integer it was given. For bit width \(b\), centered lifting modulo an odd \(p\) recovers every signed value exactly when \(2^b<p\). At four bits, all sixteen values survive at \(p=17\), while at \(p=13\) the values \(-8\) and 5 share a residue.
 
-Its deterministic fixtures cover zero, one, negative one, both signed endpoints at one and two limbs, and \(2^{63}\), the first positive value that needs a second limb. The accompanying test encodes and decodes each fixture, widens it by sign extension and rejects values just outside the range.
+At \(b=4\) and \(p=16\), the integers \(-8\) and \(8\) share a residue. Centered lifting chooses the positive midpoint \(8\), so the most negative four-bit input returns as \(8\).
+
+The concordance's deterministic fixtures cover zero, one, negative one, both signed endpoints at one and two limbs, and \(2^{63}\), the first positive value that needs a second limb. The accompanying test encodes and decodes each fixture, widens it by sign extension and rejects values just outside the range.
 
 The same document follows the limb carries of the Act IX reserve example. It gives the bounds under which each column equation modulo the prime 16,465,921 implies an equation of integers.
 
@@ -1392,7 +1402,7 @@ The generic interface would benefit from a precise account of equality and admis
 
 For unsigned channels, natural-number vectors with an explicit representation bound are a straightforward choice. For codewords, slot equality is a plausible semantic relation. For capability trees, equality may be defined componentwise for the declared capability family.
 
-The predicate `is_zero` of `FiberMonoid` currently answers two questions. `UnitFiberMonoid` and `TransparentChannelFiberMonoid` use it to test a value, while `CosetCodewordFiber` and the tree builder in `SheafSliceMonoid` use it as a sentinel for absence. An interface that separates value zero from structural absence, for example through `Option[V]` or an `is_absent` predicate, would let a present zero participate in a merge without losing its authenticated position.
+`SliceNode.is_absent` and `CosetCodeword.is_absent` distinguish structural absence from an active zero payload. An occupied node can carry zero weight, and a codeword encoding all-zero slots still has a column root. Bare tuples in `UnitFiberMonoid` and `TransparentChannelFiberMonoid` retain the value-level `is_zero` test. Two design questions remain open for review. Should an optional carrier represent an unallocated branch? Should the fiber protocol expose a uniform occupancy check?
 
 The principal unresolved choice concerns the relationship between represented zero, absence and an active representation of zero. The carrier, wire and occupancy laws should be argued together.
 

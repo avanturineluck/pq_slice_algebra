@@ -29,26 +29,27 @@ class StatementBindingTest(unittest.TestCase):
         self.assertEqual(len(slots), geom.max_coset_n)
         self.assertTrue(slots.isdisjoint(geom.omega_dom))
 
-    def test_crown_fast_path_rejects_omitted_empty_policy_subtree(self) -> None:
+    def _spend(self, policy: psa.TreeNode) -> psa.SliceVerifyResult:
         # Depth two: the policy subtree sits at (1, 0) and one zero-weight key signs at (0, 2).
         spec = psa.quorum_vote_spec(1)
         fiber = psa.TransparentChannelFiberMonoid(spec)
         pk_seed, key, nonce, message = sp.symbols("pk_seed sk_crown R_crown M")
         zero: Weights = (0,)
+
+        leaf = psa.active_node(psa.T_sf(pk_seed, 0, 2, psa.WotsTips_fn(key), sp.Tuple(0)), zero)
+        right = psa.monoid_merge(spec, 1, 1, leaf, psa.empty_node(spec), pk_seed)
+        root = psa.monoid_merge(spec, 2, 0, policy, right, pk_seed)
+        pk = psa.make_channel_pk(
+            pk_seed, psa.ZERO_16, root.digest, cast(tuple[int, ...], root.weights), spec
+        )
+        witness = psa.make_wots_witness(pk, fiber, b"", message, 0, 2, zero, key, nonce)
+        frontier: dict[Coord, psa.TreeNode] = {} if policy.is_empty else {(1, 0): policy}
+        return psa.verify_transparent_slice(pk, spec, b"", message, [witness], frontier, D_max=2)
+
+    def test_crown_fast_path_rejects_omitted_empty_policy_subtree(self) -> None:
+        spec = psa.quorum_vote_spec(1)
         clauses: tuple[psa.Clause, ...] = (({0: 1}, (), 1, 0, ()),)
-
-        def spend(policy: psa.TreeNode) -> psa.SliceVerifyResult:
-            leaf = psa.active_node(psa.T_sf(pk_seed, 0, 2, psa.WotsTips_fn(key), sp.Tuple(0)), zero)
-            right = psa.monoid_merge(spec, 1, 1, leaf, psa.empty_node(spec), pk_seed)
-            root = psa.monoid_merge(spec, 2, 0, policy, right, pk_seed)
-            pk = psa.make_channel_pk(
-                pk_seed, psa.ZERO_16, root.digest, cast(tuple[int, ...], root.weights), spec
-            )
-            witness = psa.make_wots_witness(pk, fiber, b"", message, 0, 2, zero, key, nonce)
-            frontier: dict[Coord, psa.TreeNode] = {} if policy.is_empty else {(1, 0): policy}
-            return psa.verify_transparent_slice(pk, spec, b"", message, [witness], frontier, D_max=2)
-
-        omitted = spend(psa.empty_node(spec))
+        omitted = self._spend(psa.empty_node(spec))
         self.assertTrue(omitted.ok)
         self.assertFalse(omitted.crown_fast_path)
         self.assertFalse(psa.evaluate_policy(omitted, clauses))
@@ -57,7 +58,7 @@ class StatementBindingTest(unittest.TestCase):
         occupied: tuple[Weights, ...] = ((2,), (0,))
         for weights in occupied:
             with self.subTest(weights=weights):
-                present = spend(psa.active_node(sp.Symbol("h_policy"), weights))
+                present = self._spend(psa.active_node(sp.Symbol("h_policy"), weights))
                 self.assertTrue(present.ok)
                 self.assertTrue(present.crown_fast_path)
                 self.assertTrue(psa.evaluate_policy(present, clauses))
@@ -105,7 +106,27 @@ class StatementBindingTest(unittest.TestCase):
 
         proof = prove(opened, 5)
         root = opened.code_root
-        self.assertTrue(verify(proof, root, None, None))
+        self.assertFalse(verify(proof, root, None, None))
+        self.assertFalse(psa.verify_native_coset(
+            spec, pk_seed, context, {"col_a": root}, proof, salt="cap_binding",
+            sheaf=sheaf, expected_sheaf_roots=sheaf_roots, required_bound_ids={"col_a"},
+        ))
+        self.assertTrue(psa.verify_native_coset(
+            spec, pk_seed, context, {"col_a": root}, proof, salt="cap_binding",
+            allow_unchecked_cap_openings=True,
+        ))
+        self.assertFalse(psa.verify_native_coset(
+            spec, pk_seed, context, {"col_a": root}, proof, salt="cap_binding",
+            sheaf=None, allow_unchecked_cap_openings=True, expected_sheaf_roots=sheaf_roots,
+        ))
+        self.assertFalse(psa.verify_native_coset(
+            spec, pk_seed, context, {"col_a": root}, proof, salt="cap_binding",
+            sheaf=None, allow_unchecked_cap_openings=True, expected_cap_bindings=bindings,
+        ))
+        self.assertFalse(psa.verify_native_coset(
+            spec, pk_seed, context, {"col_a": root}, proof, salt="cap_binding",
+            sheaf=None, allow_unchecked_cap_openings=True, required_bound_ids={"col_a"},
+        ))
         self.assertTrue(verify(proof, root, sheaf, sheaf_roots))
         self.assertFalse(verify(proof, root, sheaf, None))
         self.assertFalse(verify(proof, root, None, sheaf_roots))
@@ -126,6 +147,110 @@ class StatementBindingTest(unittest.TestCase):
         self.assertNotEqual(other.code_root, root)
         self.assertTrue(verify(other_proof, other.code_root, sheaf, sheaf_roots))
         self.assertFalse(verify(other_proof, other.code_root, sheaf, sheaf_roots, bindings))
+
+        pair = replace(spec, committed_ids=("col_a", "col_b"), committed_coset_ns={"col_a": 4, "col_b": 4})
+        second = (0, 1)
+        other_opening = sheaf.open_sheaf(psa.SheafValue({cap_id: other}, second), [cap_id])
+        pair_proof = psa.prove_native_coset(
+            pair, pk_seed, context, {"col_a": opened, "col_b": other},
+            {"bits": [sp.Integer(b) for b in (1, 0, 1, 0)]},
+            cap_openings={coord: opening, second: other_opening},
+        )
+
+        def covered(ids: set[str], *, require_all: bool = False, complete: bool = False) -> bool:
+            supplied = dict(bindings)
+            if complete:
+                supplied["col_b"] = (second, cap_id)
+            return psa.verify_native_coset(
+                pair, pk_seed, context, {"col_a": root, "col_b": other.code_root}, pair_proof,
+                sheaf=sheaf, expected_sheaf_roots={coord: opening.code_root, second: other_opening.code_root},
+                expected_cap_bindings=supplied, required_bound_ids=ids, require_all_committed_bound=require_all,
+            )
+
+        self.assertTrue(covered({"col_a"}))
+        self.assertFalse(covered({"col_b"}))
+        self.assertFalse(covered(set(), require_all=True))
+        self.assertTrue(covered(set(), require_all=True, complete=True))
+        self.assertFalse(covered({"unknown"}, require_all=True, complete=True))
+
+    def test_worked_column_opening_from_request_to_external_root(self) -> None:
+        seed, ctx = sp.symbols("seed ctx")
+        base = psa.SYM_GEOM
+        geom = replace(base, n_cols=8, col_depth=3, omega=pow(base.omega, 4, base.tower.prime),
+                       max_coset_n=2, mask_deg=2, queries_t=1)
+        tree = psa.build_column_tree(geom, seed, sp.Symbol("tag"), 0, tuple(map(sp.Integer, range(8))))
+        request = [5, 1, 5]
+        mp = psa.open_column_multiproof(tree, request)
+        self.assertEqual(list(mp.opened_cols), [1, 5])
+        self.assertEqual(set(mp.frontier_hashes), {(0, 0), (0, 4), (1, 1), (1, 3)})
+        self.assertTrue(psa.verify_column_multiproof(geom, seed, mp, request, expected_root=tree.root))
+        self.assertFalse(psa.verify_column_multiproof(geom, seed, mp, request, expected_root=psa.BOT_H))
+        for cols in ([1], [1, 2, 5]):
+            bad = psa.open_column_multiproof(tree, cols)
+            self.assertFalse(psa.verify_column_multiproof(geom, seed, bad, request, expected_root=tree.root))
+
+        spec = psa.CosetSystemSpec(base, 4, (), {}, (("bits", 4, True),), ())
+        proof = psa.prove_native_coset(
+            spec, seed, ctx, {}, {"bits": [sp.Integer(0)] * 4}, override_query_cols=request
+        )
+        self.assertEqual(proof.query_cols, (1, 5))
+        self.assertTrue(psa.verify_native_coset(spec, seed, ctx, {}, proof, allow_custom_cols=True))
+        for order in ((5, 1), (1, 1, 5)):
+            self.assertFalse(psa.verify_native_coset(
+                spec, seed, ctx, {}, replace(proof, query_cols=order), allow_custom_cols=True
+            ))
+
+    def test_worked_present_zero_survives_reconstruction_and_sheaf_projection(self) -> None:
+        channel = psa.quorum_vote_spec(1)
+        clause: psa.Clause = ({0: 1}, (), 1, 0, ())
+        empty = psa.empty_node(channel)
+        active = psa.active_node(sp.Symbol("policy"), (0,))
+        self.assertTrue(empty.is_absent)
+        self.assertFalse(active.is_absent)
+        self.assertFalse(psa.evaluate_policy(self._spend(empty), [clause]))
+        self.assertTrue(psa.evaluate_policy(self._spend(active), [clause]))
+
+        seed, ctx = sp.symbols("seed ctx")
+        cap = psa.CAP_RANGE
+        fiber = psa.CosetCodewordFiber(psa.SYM_GEOM, seed, cap, 4)
+        policy_fiber = psa.CosetCodewordFiber(psa.SYM_GEOM, seed, psa.CAP_POLICY, 4)
+        sheaf = psa.SheafSliceMonoid(2, {cap: fiber, psa.CAP_POLICY: policy_fiber}, seed)
+        absent_cases = (psa.SheafValue({}, (0, 0)), psa.SheafValue({cap: None}, (0, 0)), sheaf.zero)
+        for value in absent_cases:
+            self.assertTrue(sheaf.is_zero(value))
+            self.assertEqual(sheaf.project_wire(value), psa.BOT_H)
+            with self.assertRaises(ValueError):
+                sheaf.open_sheaf(value, [cap])
+
+        leaf = fiber.encode_leaf((0, 0), [sp.Integer(0)] * 4)
+        self.assertTrue(fiber.zero.is_absent)
+        self.assertFalse(leaf.is_absent)
+        self.assertNotEqual(leaf.code_root, psa.BOT_H)
+        coord = (1, 0)
+        merged = fiber.merge_fiber(leaf, fiber.zero, *coord)
+        present = psa.SheafValue({cap: leaf}, (0, 0))
+        missing = psa.SheafValue({cap: None}, (0, 1))
+        self.assertEqual(sheaf.merge_fiber(present, missing, *coord).branches[cap], merged)
+        self.assertFalse(merged.is_absent)
+        state = psa.SheafValue({cap: merged, psa.CAP_POLICY: None}, coord)
+        root = sheaf.project_wire(state)
+        self.assertNotEqual(root, psa.BOT_H)
+        opening = sheaf.open_sheaf(state, [cap])
+        self.assertEqual(opening.opened_cap_roots, {cap: merged.code_root})
+        self.assertTrue(sheaf.verify_sheaf_opening(opening))
+        with self.assertRaises(ValueError):
+            sheaf.open_sheaf(state, [psa.CAP_POLICY])
+
+        spec = psa.CosetSystemSpec(
+            psa.SYM_GEOM, 4, ("zero",), {"zero": 4}, (), (),
+            custom_quad_gates=(psa.make_boolean_gate("zero", 4),),
+        )
+        proof = psa.prove_native_coset(spec, seed, ctx, {"zero": merged}, {}, cap_openings={coord: opening})
+        self.assertTrue(psa.verify_native_coset(
+            spec, seed, ctx, {"zero": merged.code_root}, proof, sheaf=sheaf,
+            expected_sheaf_roots={coord: root}, expected_cap_bindings={"zero": (coord, cap)},
+            require_all_committed_bound=True,
+        ))
 
     def test_cca_guarded_partial_decapsulate_binds_ciphertext_to_spec(self) -> None:
         pk_seed, context = sp.symbols("pk_seed ctx_ct_binding")
@@ -186,6 +311,8 @@ class StatementBindingTest(unittest.TestCase):
             )
 
         proof = prove(spec)
+        stray = psa.CapabilitySliceOpening(sp.Symbol("stray"), {}, {})
+        self.assertIsNone(decapsulate(spec, ct_1, replace(proof, cap_openings={(0, 0): stray})))
         share = decapsulate(spec, ct_1, proof)
         if share is None:
             self.fail("the guard refused the ciphertext named by its own statement")

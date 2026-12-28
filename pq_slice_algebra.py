@@ -788,6 +788,10 @@ class SliceNode(Generic[W]):
     digest: sp.Expr
     wire_commit: W
 
+    @property
+    def is_absent(self) -> bool:
+        return self.is_empty
+
     def __post_init__(self) -> None:
         if isinstance(self.wire_commit, tuple):
             for w in self.wire_commit:
@@ -1343,8 +1347,7 @@ def verify_transparent_slice(
 
     left_pol = (D_max - 1, 0)
     crown_fast_path = (
-        left_pol in l1.frontier_coords
-        and not l1.recon[left_pol].is_empty
+        l1.left_policy_in_frontier
         and tuple(v_frontier) == tuple(cast(int, x) for x in l1.recon[left_pol].wire_commit)
     )
     return SliceVerifyResult(
@@ -2344,12 +2347,21 @@ def _det_base_masks(seed_tag: str, count: int, p: int) -> tuple[sp.Integer, ...]
 
 @dataclass(frozen=True)
 class CosetCodeword:
-    """Private carrier of a nested-coset codeword P(X) ∈ 𝔽_p[X]_{≤ n_slots + k_mask - 1}."""
+    """Private carrier of a nested-coset codeword P(X) ∈ 𝔽_p[X]_{≤ n_slots + k_mask - 1}.
+
+    is_zero marks an unallocated branch with code_root == BOT_H.
+    encode_leaf(coord, [0, ...]) allocates an active zero payload with
+    is_absent == False and code_root != BOT_H.
+    """
     is_zero: bool
     n_slots: int
     poly_coeffs: BasePoly
     col_tree: Optional[ColumnTree]
     tree_tag: sp.Expr
+
+    @property
+    def is_absent(self) -> bool:
+        return self.is_zero
 
     @property
     def code_root(self) -> sp.Expr:
@@ -2529,8 +2541,12 @@ class SheafSliceMonoid:
     def is_homomorphic_wire(self) -> bool:
         return False
 
+    @staticmethod
+    def _branch_absent(fiber: FiberMonoid[Any, sp.Expr], value: Any) -> bool:
+        return value is None or bool(getattr(value, "is_absent", False)) or fiber.is_zero(value)
+
     def is_zero(self, v: SheafValue) -> bool:
-        return all(self.fibers[c].is_zero(val) for c, val in v.branches.items() if c in self.fibers)
+        return all(self._branch_absent(f, v.branches.get(c)) for c, f in self.fibers.items())
 
     def is_valid_wire(self, w: sp.Expr, *, is_empty_node: bool) -> bool:
         return (w == BOT_H) if is_empty_node else (isinstance(w, sp.Basic) and w != BOT_H)
@@ -2538,8 +2554,8 @@ class SheafSliceMonoid:
     def merge_fiber(self, left: SheafValue, right: SheafValue, ℓ: int, idx: int) -> SheafValue:
         merged: dict[int, Any] = {}
         for c, f in self.fibers.items():
-            lv = left.branches.get(c, f.zero)
-            rv = right.branches.get(c, f.zero)
+            lv = f.zero if self._branch_absent(f, left.branches.get(c)) else left.branches[c]
+            rv = f.zero if self._branch_absent(f, right.branches.get(c)) else right.branches[c]
             merged[c] = f.merge_fiber(lv, rv, ℓ, idx)
         return SheafValue(merged, (ℓ, idx))
 
@@ -2551,7 +2567,7 @@ class SheafSliceMonoid:
         for c in range(1 << self.cap_depth):
             f = self.fibers.get(c)
             val = v.branches.get(c) if f is not None else None
-            if f is None or val is None or f.is_zero(val):
+            if f is None or self._branch_absent(f, val):
                 nodes[(0, c)] = empty_node(cap_spec)
             else:
                 nodes[(0, c)] = active_node(f.project_wire(val), ())
@@ -3807,11 +3823,16 @@ def verify_native_coset(
     salt: str = "v15_coset",
     bool_vars: AbstractSet[sp.Basic] = frozenset(),
     allow_custom_cols: bool = False,
+    allow_unchecked_cap_openings: bool = False,
+    required_bound_ids: Optional[AbstractSet[str]] = None,
+    require_all_committed_bound: bool = False,
 ) -> bool:
     """
     Verify 1-tree, 0-shift-tree NativeCosetProofWire using virtual sumcheck & quadratic quotients:
       • sheaf and expected_sheaf_roots are supplied together or not at all. Without them,
-        proof.cap_openings is not examined.
+        nonempty capability openings require explicit opt-in to unchecked transport.
+      • required_bound_ids selects mandatory bindings. require_all_committed_bound covers
+        every committed id. Both checks apply even when unchecked transport is allowed.
       • expected_cap_bindings maps a committed id to (coord, cap_id) and requires its expected
         root to equal the capability root opened there. Ids left out of the mapping stay unbound.
     """
@@ -3823,6 +3844,16 @@ def verify_native_coset(
     d_sys = spec.sys_d_max
     r_wit = len(spec.witness_specs)
 
+    if sheaf is None and proof.cap_openings and not allow_unchecked_cap_openings:
+        return False
+    committed = set(spec.committed_ids)
+    required = set(required_bound_ids or ())
+    if not required <= committed:
+        return False
+    if require_all_committed_bound:
+        required = committed
+    if required and (expected_cap_bindings is None or not required.issubset(expected_cap_bindings)):
+        return False
     if (sheaf is None) != (expected_sheaf_roots is None):
         return False
     if sheaf is not None and expected_sheaf_roots is not None:
